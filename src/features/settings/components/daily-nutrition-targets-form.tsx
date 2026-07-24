@@ -10,7 +10,6 @@ import {
   type ReactNode,
 } from "react";
 import { useFormStatus } from "react-dom";
-import { useRouter } from "next/navigation";
 import { Save } from "lucide-react";
 import { SettingsAccordionCard } from "@/features/settings/components/settings-accordion-card";
 import { saveDailyNutritionTargetsAction } from "@/features/settings/actions";
@@ -19,11 +18,6 @@ import {
   nutrientPalette,
   type NutrientVariant,
 } from "@/components/nutrition/nutrient-theme";
-import {
-  OfflineMutationNotice,
-  offlineMutationMessage,
-  useOnlineStatus,
-} from "@/components/pwa/online-status";
 import {
   initialDailyNutritionTargetActionState,
   type DailyNutritionTargetField,
@@ -85,8 +79,6 @@ export function DailyNutritionTargetsForm({
     useState<typeof state.fieldErrors>({});
   const [savedValues, setSavedValues] = useState(initialValues);
   const pendingValuesRef = useRef<DailyNutritionTargetValues | null>(null);
-  const router = useRouter();
-  const { isOnline } = useOnlineStatus();
 
   useEffect(() => {
     if (state.status === "success") {
@@ -95,17 +87,10 @@ export function DailyNutritionTargetsForm({
         setSavedValues(pendingValuesRef.current);
         pendingValuesRef.current = null;
       }
-      router.refresh();
     }
-  }, [router, state]);
+  }, [state]);
 
   function validateClientForm(event: FormEvent<HTMLFormElement>) {
-    if (!isOnline) {
-      pendingValuesRef.current = null;
-      event.preventDefault();
-      return;
-    }
-
     const result = validateDailyNutritionTargetFormData(new FormData(event.currentTarget));
 
     if (!result.ok) {
@@ -179,7 +164,6 @@ export function DailyNutritionTargetsForm({
         </div>
 
         <div className="mt-4 flex flex-col items-end gap-2 sm:flex-row sm:items-center sm:justify-end">
-          <OfflineMutationNotice className="self-start sm:mr-auto sm:self-center" />
           <SettingsSubmitButton>Save targets</SettingsSubmitButton>
         </div>
       </form>
@@ -276,13 +260,11 @@ export function SettingsSubmitButton({
   disabled?: boolean;
 }) {
   const { pending } = useFormStatus();
-  const { isOnline } = useOnlineStatus();
 
   return (
     <button
       className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-soft transition hover:bg-[#49C995] active:bg-[#38B982] disabled:cursor-not-allowed disabled:opacity-70"
-      disabled={pending || disabled || !isOnline}
-      title={!isOnline ? offlineMutationMessage : undefined}
+      disabled={pending || disabled}
       type="submit"
     >
       <Save aria-hidden="true" className="h-4 w-4" />

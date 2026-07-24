@@ -74,27 +74,24 @@ describe("PublicLandingPage", () => {
     );
   });
 
-  it("configures the supplied public image paths as responsive page backgrounds", () => {
-    render(<PublicLandingPage />);
+  it("configures optimized responsive image sources for the page background", () => {
+    const { container } = render(<PublicLandingPage />);
     const page = screen.getByTestId("public-landing-page");
+    const desktopSource = container.querySelector("source");
+    const image = container.querySelector("picture img");
 
     expect(page).toHaveAttribute("data-mobile-background", landingBackgrounds.mobile);
     expect(page).toHaveAttribute("data-desktop-background", landingBackgrounds.desktop);
-    expect(page.getAttribute("style")).toContain(
-      `--landing-mobile-background: url("${landingBackgrounds.mobile}")`,
-    );
-    expect(page.getAttribute("style")).toContain(
-      `--landing-desktop-background: url("${landingBackgrounds.desktop}")`,
-    );
+    expect(desktopSource).toHaveAttribute("media", "(min-width: 1024px)");
+    expect(desktopSource).toHaveAttribute("srcset", landingBackgrounds.desktop);
+    expect(image).toHaveAttribute("src", landingBackgrounds.mobile);
   });
 
   it("renders the landing content as an overlay instead of a side-by-side image layout", () => {
     const { container } = render(<PublicLandingPage />);
 
     expect(screen.getByTestId("landing-overlay")).toBeInTheDocument();
-    expect(container.querySelector(`img[src="${landingBackgrounds.mobile}"]`)).not.toBeInTheDocument();
-    expect(
-      container.querySelector(`img[src="${landingBackgrounds.desktop}"]`),
-    ).not.toBeInTheDocument();
+    expect(container.querySelector("picture")).toHaveClass("absolute");
+    expect(container.querySelector(`source[srcset="${landingBackgrounds.desktop}"]`)).toBeInTheDocument();
   });
 });

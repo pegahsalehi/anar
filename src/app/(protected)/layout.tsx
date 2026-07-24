@@ -2,25 +2,17 @@ import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/layout/app-shell";
 import { normalizeAvatarId } from "@/features/profile/avatar-options";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getServerAuthContext } from "@/lib/supabase/auth";
 
 export const dynamic = "force-dynamic";
 
 export default async function ProtectedRouteLayout({ children }: { children: ReactNode }) {
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { profile, user } = await getServerAuthContext();
 
   if (!user) {
     redirect("/login");
   }
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("display_name, avatar_id")
-    .eq("id", user.id)
-    .maybeSingle();
   const displayName = getDisplayName(
     profile?.display_name,
     user.user_metadata?.display_name,

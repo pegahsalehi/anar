@@ -1,7 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { OnlineStatusProvider } from "@/components/pwa/online-status";
+import { describe, expect, it, vi } from "vitest";
 import { FoodLogItem, type FoodLogListItem } from "@/components/nutrition/food-log-item";
 
 vi.mock("@/features/today/actions", () => ({
@@ -10,10 +9,6 @@ vi.mock("@/features/today/actions", () => ({
 }));
 
 describe("FoodLogItem", () => {
-  beforeEach(() => {
-    setNavigatorOnline(true);
-  });
-
   it("presents a consumed activity log row with grams, time, and compact nutrition", () => {
     const { container } = render(<FoodLogItem log={log()} />);
     const row = container.querySelector("article");
@@ -72,23 +67,6 @@ describe("FoodLogItem", () => {
     expect(screen.getByText("Carb")).toBeInTheDocument();
   });
 
-  it("keeps log data visible but disables edit and delete controls offline", () => {
-    setNavigatorOnline(false);
-
-    render(
-      <OnlineStatusProvider>
-        <FoodLogItem log={log()} />
-      </OnlineStatusProvider>,
-    );
-
-    expect(screen.getByRole("heading", { name: "Feta cheese Coop" })).toBeInTheDocument();
-    expect(screen.getByText("31 cal")).toBeInTheDocument();
-    expect(screen.getByLabelText(/Edit Feta cheese Coop/)).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
-    expect(screen.getByRole("button", { name: /Delete Feta cheese Coop/ })).toBeDisabled();
-  });
 });
 
 function log(): FoodLogListItem {
@@ -103,11 +81,4 @@ function log(): FoodLogListItem {
     time: "10:34 AM",
     imageUrl: null,
   };
-}
-
-function setNavigatorOnline(isOnline: boolean) {
-  Object.defineProperty(window.navigator, "onLine", {
-    configurable: true,
-    value: isOnline,
-  });
 }

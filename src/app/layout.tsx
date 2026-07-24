@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Manrope } from "next/font/google";
-import { ServiceWorkerRegistration } from "@/components/pwa/service-worker-registration";
+import { LegacyServiceWorkerCleanup } from "@/components/maintenance/legacy-service-worker-cleanup";
 import "./globals.css";
 
 const appName = "Anar";
@@ -81,7 +81,7 @@ export default function RootLayout({
     <html className={manrope.variable} lang="en" dir="ltr">
       <body>
         {children}
-        <ServiceWorkerRegistration />
+        <LegacyServiceWorkerCleanup />
       </body>
     </html>
   );

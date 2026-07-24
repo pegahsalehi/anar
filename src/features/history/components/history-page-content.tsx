@@ -61,7 +61,10 @@ export function HistoryPageContent({
   return (
     <>
       <StreakCard {...streak} />
-      <div className="grid gap-6 xl:grid-cols-[22rem_1fr]">
+      <div
+        className="grid min-w-0 gap-6 xl:grid-cols-[22rem_minmax(0,1fr)]"
+        data-testid="history-content-grid"
+      >
         <CalendarPreview
           activeDateCounts={activeDateCounts}
           activeDates={activeDates}

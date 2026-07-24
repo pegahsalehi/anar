@@ -1,7 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { OnlineStatusProvider } from "@/components/pwa/online-status";
+import { describe, expect, it, vi } from "vitest";
 import { TodayDashboard } from "@/features/today/components/today-dashboard";
 import type { TodayDashboardData, TodayFoodOption } from "@/features/today/types";
 
@@ -14,6 +12,8 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/features/today/actions", () => ({
   addFoodLogAction: vi.fn(),
   deleteFoodLogAction: vi.fn(),
+  getLogFoodImageUrlAction: vi.fn(),
+  getLogFoodOptionsAction: vi.fn(),
   updateFoodLogGramsAction: vi.fn(),
 }));
 
@@ -26,10 +26,6 @@ vi.mock("@/components/nutrition/streak-card", () => ({
 }));
 
 describe("TodayDashboard mobile layout", () => {
-  beforeEach(() => {
-    setNavigatorOnline(true);
-  });
-
   it("uses compact mobile header typography while preserving desktop classes", () => {
     const { container } = render(<TodayDashboard data={dashboardData()} />);
 
@@ -77,33 +73,6 @@ describe("TodayDashboard mobile layout", () => {
     );
   });
 
-  it("keeps rendered data visible while disabling Today mutations offline", async () => {
-    const user = userEvent.setup();
-
-    setNavigatorOnline(false);
-
-    render(
-      <OnlineStatusProvider>
-        <TodayDashboard data={dashboardData()} />
-      </OnlineStatusProvider>,
-    );
-
-    expect(screen.getByRole("heading", { name: "Feta cheese Coop" })).toBeInTheDocument();
-    expect(screen.getByText("31 cal")).toBeInTheDocument();
-    screen.getAllByRole("button", { name: "Add food" }).forEach((button) => {
-      expect(button).toBeDisabled();
-    });
-    expect(screen.getByRole("button", { name: /260 cal per 100 g/ })).toBeDisabled();
-    expect(screen.getByLabelText(/Edit Feta cheese Coop/)).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
-    expect(screen.getByRole("button", { name: /Delete Feta cheese Coop/ })).toBeDisabled();
-
-    await user.click(screen.getAllByRole("button", { name: "Add food" })[0]);
-
-    expect(screen.queryByRole("dialog", { name: "Log food" })).not.toBeInTheDocument();
-  });
 });
 
 function dashboardData(): TodayDashboardData {
@@ -129,6 +98,7 @@ function dashboardData(): TodayDashboardData {
       carbohydrates: progress(),
       fat: progress(),
     },
+    foodCount: 2,
     foods: foods(),
     quickFoods: foods(),
     logs: [
@@ -154,13 +124,6 @@ function dashboardData(): TodayDashboardData {
     },
     error: null,
   };
-}
-
-function setNavigatorOnline(isOnline: boolean) {
-  Object.defineProperty(window.navigator, "onLine", {
-    configurable: true,
-    value: isOnline,
-  });
 }
 
 function progress() {

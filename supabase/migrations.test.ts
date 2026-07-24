@@ -83,6 +83,15 @@ const defaultDailyNutritionTargetsMigration = fs.readFileSync(
   ),
   "utf8",
 );
+const todayLogDayStatsMigration = fs.readFileSync(
+  path.join(
+    process.cwd(),
+    "supabase",
+    "migrations",
+    "20260724123000_add_today_log_day_stats_rpc.sql",
+  ),
+  "utf8",
+);
 
 describe("Supabase migrations", () => {
   it("grant app-owned tables only to authenticated", () => {
@@ -254,6 +263,26 @@ describe("Supabase migrations", () => {
     );
     expect(defaultDailyNutritionTargetsMigration).not.toMatch(
       /update\s+public\.daily_goals\s+set/i,
+    );
+  });
+
+  it("adds a compact authenticated Today streak stats RPC", () => {
+    expect(todayLogDayStatsMigration).toContain(
+      "create or replace function public.get_today_log_day_stats",
+    );
+    expect(todayLogDayStatsMigration).toContain("set search_path = public");
+    expect(todayLogDayStatsMigration).toContain("where food_logs.user_id = auth.uid()");
+    expect(todayLogDayStatsMigration).not.toMatch(/p_user_id/i);
+    expect(todayLogDayStatsMigration).toContain("select distinct food_logs.local_log_date");
+    expect(todayLogDayStatsMigration).toContain("current_streak integer");
+    expect(todayLogDayStatsMigration).toContain("longest_streak integer");
+    expect(todayLogDayStatsMigration).toContain("active_days integer");
+    expect(todayLogDayStatsMigration).toContain("recent_active_dates date[]");
+    expect(todayLogDayStatsMigration).toContain(
+      "revoke all on function public.get_today_log_day_stats(date) from public, anon;",
+    );
+    expect(todayLogDayStatsMigration).toContain(
+      "grant execute on function public.get_today_log_day_stats(date) to authenticated;",
     );
   });
 });

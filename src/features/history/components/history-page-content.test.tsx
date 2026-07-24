@@ -187,6 +187,39 @@ describe("HistoryPageContent", () => {
     );
   });
 
+  it("uses shrink-safe History layout and keeps visual chart tooltips out of mobile layout", () => {
+    const { container } = renderHistory();
+
+    const historyGrid = screen.getByTestId("history-content-grid");
+
+    expect(historyGrid).toHaveClass(
+      "min-w-0",
+      "xl:grid-cols-[22rem_minmax(0,1fr)]",
+    );
+
+    const calendar = historyGrid.firstElementChild;
+    const chart = screen.getByRole("tabpanel", {
+      name: "Calories weekly progress chart",
+    }).closest("section");
+
+    expect(calendar).toHaveClass("min-w-0");
+    expect(chart).toHaveClass("min-w-0");
+
+    const tooltips = screen.getAllByTestId("weekly-progress-tooltip");
+    expect(tooltips).toHaveLength(7);
+    tooltips.forEach((tooltip) => {
+      expect(tooltip).toHaveClass("hidden", "sm:block");
+    });
+    expect(tooltips[0]).toHaveClass("left-0");
+    expect(tooltips[6]).toHaveClass("right-0");
+
+    const firstChartButton = screen.getByRole("button", { name: /^Mon, 2026-07-20\./ });
+    expect(firstChartButton).toHaveAttribute(
+      "title",
+      expect.stringContaining("2026-07-20: consumed"),
+    );
+  });
+
   it("shows responsive calendar hints and logged-day dots with accessible counts", () => {
     renderHistory();
 

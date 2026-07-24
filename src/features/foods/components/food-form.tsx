@@ -19,14 +19,10 @@ import {
   nutrientPalette,
   type NutrientVariant,
 } from "@/components/nutrition/nutrient-theme";
-import {
-  OfflineMutationNotice,
-  offlineMutationMessage,
-  useOnlineStatus,
-} from "@/components/pwa/online-status";
 import type { FoodFormValues, FoodMutationState, FoodRow } from "@/features/foods/types";
 import { initialFoodMutationState } from "@/features/foods/types";
 import {
+  acceptedFoodImageInputTypes,
   formatFoodImageFileSize,
   prepareFoodImageForUpload,
 } from "@/features/foods/image-processing";
@@ -100,7 +96,6 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
   const selectedFiles = watch("image");
   const selectedFile = selectedFiles?.[0] ?? null;
   const title = useMemo(() => (food ? "Edit food" : "Create food"), [food]);
-  const { isOnline } = useOnlineStatus();
 
   const resetImageSelection = useCallback(() => {
     resetField("image");
@@ -202,11 +197,6 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
   }
 
   function validateClientForm(event: FormEvent<HTMLFormElement>) {
-    if (!isOnline) {
-      event.preventDefault();
-      return;
-    }
-
     const formData = new FormData(event.currentTarget);
     const nextErrors: FoodMutationState["fieldErrors"] = {};
 
@@ -274,7 +264,7 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
               Choose image
               <input
                 {...imageRegistration}
-                accept="image/png,image/jpeg,image/webp"
+                accept={acceptedFoodImageInputTypes.join(",")}
                 className="sr-only"
                 onChange={(event) => {
                   imageRegistration.onChange(event);
@@ -303,7 +293,7 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
             </div>
           </div>
           <p className="text-xs leading-5 text-muted-foreground">
-            JPEG, PNG, or WebP. Images over 1 MB are resized.
+            JPEG, PNG, WebP, or AVIF. Large images are resized automatically.
           </p>
           {imageProcessing.status === "processing" ? (
             <p className="text-xs leading-5 text-muted-foreground">Preparing image...</p>
@@ -395,7 +385,6 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
         </div>
       </div>
       <div className="flex flex-col items-end gap-2 sm:flex-row sm:items-center sm:justify-end">
-        <OfflineMutationNotice className="self-start sm:mr-auto sm:self-center" />
         <SubmitButton disabled={imageProcessing.status === "processing"}>
           {submitLabel}
         </SubmitButton>
@@ -496,7 +485,6 @@ function SubmitButton({
   disabled?: boolean;
 }) {
   const { pending } = useFormStatus();
-  const { isOnline } = useOnlineStatus();
 
   return (
     <button
@@ -504,8 +492,7 @@ function SubmitButton({
         "inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-soft transition sm:min-h-12 sm:px-5 sm:py-3",
         "hover:bg-[#49C995] active:bg-[#38B982] disabled:cursor-not-allowed disabled:opacity-70",
       )}
-      disabled={pending || disabled || !isOnline}
-      title={!isOnline ? offlineMutationMessage : undefined}
+      disabled={pending || disabled}
       type="submit"
     >
       <Save aria-hidden="true" className="h-4 w-4 sm:h-5 sm:w-5" />

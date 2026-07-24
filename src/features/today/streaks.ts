@@ -5,6 +5,13 @@ export type LogDayStats = {
   weekDays: WeekDayActivity[];
 };
 
+export type LogDayStatsAggregate = {
+  currentStreak: number;
+  longestStreak: number;
+  activeDays: number;
+  recentActiveDates: Array<string | null | undefined>;
+};
+
 export type WeekDayActivity = {
   label: "M" | "T" | "W" | "F" | "S";
   date: string;
@@ -47,6 +54,22 @@ export function calculateLogDayStats(
     longestStreak,
     activeDays: uniqueDates.size,
     weekDays: buildWeekDays(uniqueDates, today),
+  };
+}
+
+export function buildLogDayStatsFromAggregate(
+  aggregate: LogDayStatsAggregate | null | undefined,
+  today: string,
+): LogDayStats {
+  const recentActiveDates = new Set(
+    (aggregate?.recentActiveDates ?? []).filter((date): date is string => Boolean(date)),
+  );
+
+  return {
+    currentStreak: aggregate?.currentStreak ?? 0,
+    longestStreak: aggregate?.longestStreak ?? 0,
+    activeDays: aggregate?.activeDays ?? 0,
+    weekDays: buildWeekDays(recentActiveDates, today),
   };
 }
 

@@ -1,6 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { OnlineStatusProvider } from "@/components/pwa/online-status";
+import { describe, expect, it, vi } from "vitest";
 import { FoodCard } from "@/components/foods/food-card";
 import type { FoodListItem } from "@/features/foods/types";
 import { DEFAULT_FOOD_IMAGE_SRC } from "@/lib/food-image";
@@ -30,10 +29,6 @@ vi.mock("@/features/foods/components/delete-food-button", () => ({
 }));
 
 describe("FoodCard", () => {
-  beforeEach(() => {
-    setNavigatorOnline(true);
-  });
-
   it("presents a reusable library item with per-100-g nutrition and management actions", () => {
     const { container } = render(<FoodCard food={food()} />);
 
@@ -88,22 +83,6 @@ describe("FoodCard", () => {
     );
   });
 
-  it("keeps food data visible while disabling the edit link offline", () => {
-    setNavigatorOnline(false);
-
-    render(
-      <OnlineStatusProvider>
-        <FoodCard food={food()} />
-      </OnlineStatusProvider>,
-    );
-
-    expect(screen.getByRole("heading", { name: "Feta cheese Coop" })).toBeInTheDocument();
-    expect(screen.getByText("260 cal")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Edit Feta cheese Coop" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
-  });
 });
 
 function food(overrides: Partial<FoodListItem> = {}): FoodListItem {
@@ -124,11 +103,4 @@ function food(overrides: Partial<FoodListItem> = {}): FoodListItem {
     updated_at: "2026-07-22T08:00:00.000Z",
     ...overrides,
   };
-}
-
-function setNavigatorOnline(isOnline: boolean) {
-  Object.defineProperty(window.navigator, "onLine", {
-    configurable: true,
-    value: isOnline,
-  });
 }

@@ -105,9 +105,9 @@ export function WeeklyProgressChart({ data, onDateSelect }: WeeklyProgressChartP
   const chartTitleId = `weekly-progress-${selectedMetric}`;
 
   return (
-    <section className="rounded-md border border-border bg-card p-5 shadow-sm">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-        <div>
+    <section className="min-w-0 rounded-md border border-border bg-card p-5 shadow-sm">
+      <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
             Weekly progress
           </p>
@@ -118,7 +118,7 @@ export function WeeklyProgressChart({ data, onDateSelect }: WeeklyProgressChartP
             Compare daily intake with your targets.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <WeekLink
             href={`/history?week=${data.previousWeekStart}`}
             icon={<ChevronLeft aria-hidden="true" className="h-4 w-4" />}
@@ -135,7 +135,7 @@ export function WeeklyProgressChart({ data, onDateSelect }: WeeklyProgressChartP
 
       <div
         aria-label="Select nutrition metric"
-        className="mt-5 grid grid-cols-2 gap-2 rounded-md border border-soft-border bg-surface-soft p-1 sm:grid-cols-4"
+        className="mt-5 grid min-w-0 grid-cols-2 gap-2 rounded-md border border-soft-border bg-surface-soft p-1 sm:grid-cols-4"
         role="tablist"
       >
         {metrics.map((key) => {
@@ -173,11 +173,11 @@ export function WeeklyProgressChart({ data, onDateSelect }: WeeklyProgressChartP
 
       <div
         aria-label={`${metric.label} weekly progress chart`}
-        className="mt-6"
+        className="mt-6 min-w-0"
         id={chartTitleId}
         role="tabpanel"
       >
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+        <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
           <span>
             Showing {metric.label.toLowerCase()} consumed per day
           </span>
@@ -189,8 +189,8 @@ export function WeeklyProgressChart({ data, onDateSelect }: WeeklyProgressChartP
             Target line uses saved daily target
           </span>
         </div>
-        <div className="grid grid-cols-7 gap-1.5 sm:gap-3">
-          {data.days.map((day) => {
+        <div className="grid min-w-0 grid-cols-7 gap-1.5 sm:gap-3">
+          {data.days.map((day, index) => {
             const value = day.values[selectedMetric];
             const barHeight = getRatioPercent(value.consumed, chartMax);
             const targetPosition = getRatioPercent(value.target, chartMax);
@@ -210,7 +210,15 @@ export function WeeklyProgressChart({ data, onDateSelect }: WeeklyProgressChartP
                 type="button"
               >
                 <span
-                  className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-3 w-48 -translate-x-1/2 rounded-sm border bg-card px-3 py-2 text-left text-xs leading-5 text-foreground opacity-0 shadow-soft transition group-hover:opacity-100 group-focus-visible:opacity-100"
+                  className={cn(
+                    "pointer-events-none absolute bottom-full z-20 mb-3 hidden w-48 rounded-sm border bg-card px-3 py-2 text-left text-xs leading-5 text-foreground opacity-0 shadow-soft transition sm:block group-hover:opacity-100 group-focus-visible:opacity-100",
+                    index === 0
+                      ? "left-0"
+                      : index === data.days.length - 1
+                        ? "right-0"
+                        : "left-1/2 -translate-x-1/2",
+                  )}
+                  data-testid="weekly-progress-tooltip"
                   style={{ borderColor: metric.color }}
                 >
                   <strong className="block font-semibold">{day.date}</strong>

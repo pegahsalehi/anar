@@ -216,7 +216,28 @@ export type Database = {
       };
     };
     Views: Record<string, never>;
-    Functions: Record<string, never>;
+    Functions: {
+      get_food_log_dates: {
+        Args: {
+          p_start_date?: string | null;
+          p_end_date?: string | null;
+        };
+        Returns: Array<{
+          local_log_date: string;
+        }>;
+      };
+      get_today_log_day_stats: {
+        Args: {
+          p_today: string;
+        };
+        Returns: Array<{
+          current_streak: number;
+          longest_streak: number;
+          active_days: number;
+          recent_active_dates: string[];
+        }>;
+      };
+    };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;
   };

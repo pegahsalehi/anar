@@ -7,7 +7,11 @@ const protectedPrefixes = ["/today", "/foods", "/history", "/profile", "/setting
 const signedInAuthRedirectPrefixes = ["/login", "/signup", "/forgot-password"];
 
 export async function middleware(request: NextRequest) {
-  let response = NextResponse.next({ request });
+  let response = NextResponse.next({
+    request: {
+      headers: request.headers,
+    },
+  });
   const { url, anonKey } = getSupabasePublicEnv();
 
   const supabase = createServerClient<Database>(url, anonKey, {
@@ -20,7 +24,11 @@ export async function middleware(request: NextRequest) {
           request.cookies.set(name, value);
         });
 
-        response = NextResponse.next({ request });
+        response = NextResponse.next({
+          request: {
+            headers: request.headers,
+          },
+        });
 
         cookiesToSet.forEach(({ name, value, options }) => {
           response.cookies.set(name, value, options);
@@ -65,5 +73,15 @@ function copyCookies(source: NextResponse, target: NextResponse) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)"],
+  matcher: [
+    "/today/:path*",
+    "/foods/:path*",
+    "/history/:path*",
+    "/profile/:path*",
+    "/settings/:path*",
+    "/login",
+    "/signup",
+    "/forgot-password",
+    "/reset-password",
+  ],
 };

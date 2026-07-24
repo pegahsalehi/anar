@@ -1,17 +1,14 @@
 "use client";
 
+import { useActionState } from "react";
 import type { KeyboardEvent, MouseEvent } from "react";
 import { Pencil, Save, Trash2, X } from "lucide-react";
 import { FoodImage } from "@/components/foods/food-image";
 import {
-  OfflineMutationNotice,
-  offlineMutationMessage,
-  useOnlineStatus,
-} from "@/components/pwa/online-status";
-import {
   deleteFoodLogAction,
   updateFoodLogGramsAction,
 } from "@/features/today/actions";
+import { initialFoodLogActionState } from "@/features/today/types";
 import { formatCalories, formatDecimal, formatGram } from "@/lib/format";
 
 export type FoodLogListItem = {
@@ -32,10 +29,15 @@ type FoodLogItemProps = {
 };
 
 export function FoodLogItem({ log, editable = true }: FoodLogItemProps) {
-  const updateAction = updateFoodLogGramsAction.bind(null, log.id);
-  const deleteAction = deleteFoodLogAction.bind(null, log.id);
+  const [updateState, updateAction, isUpdatePending] = useActionState(
+    updateFoodLogGramsAction.bind(null, log.id),
+    initialFoodLogActionState,
+  );
+  const [deleteState, deleteAction, isDeletePending] = useActionState(
+    deleteFoodLogAction.bind(null, log.id),
+    initialFoodLogActionState,
+  );
   const gramsInputId = `food-log-${log.id}-grams`;
-  const { isOnline } = useOnlineStatus();
 
   return (
     <article className="relative grid grid-cols-[minmax(0,1fr)_2.5rem] gap-x-1.5 overflow-visible rounded-md border border-border border-l-[3px] border-l-primary/70 bg-card px-2.5 py-2 sm:flex sm:items-center sm:gap-4 sm:px-4 sm:py-3">
@@ -77,30 +79,14 @@ export function FoodLogItem({ log, editable = true }: FoodLogItemProps) {
           <div className="col-start-2 row-span-2 row-start-1 flex shrink-0 flex-col gap-1.5 self-start sm:flex-row sm:gap-2">
             <details className="group relative" onKeyDown={closeGramsEditorOnEscape}>
               <summary
-                aria-disabled={!isOnline || undefined}
-                aria-label={
-                  isOnline
-                    ? `Edit ${log.name}`
-                    : `Edit ${log.name}. ${offlineMutationMessage}`
-                }
+                aria-label={`Edit ${log.name}`}
                 className="flex h-10 w-10 cursor-pointer list-none items-center justify-center rounded-md border border-border text-muted-foreground transition hover:border-primary/40 hover:text-foreground aria-disabled:cursor-not-allowed aria-disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-11 sm:w-11"
-                onClick={(event) => {
-                  if (!isOnline) {
-                    event.preventDefault();
-                  }
-                }}
-                title={!isOnline ? offlineMutationMessage : undefined}
               >
                 <Pencil aria-hidden="true" className="h-4 w-4" />
               </summary>
               <form
                 action={updateAction}
                 className="absolute right-0 top-11 z-10 grid w-56 max-w-[calc(100vw-2rem)] gap-2.5 rounded-md border border-border bg-card p-3 text-sm shadow-soft sm:top-12"
-                onSubmit={(event) => {
-                  if (!isOnline) {
-                    event.preventDefault();
-                  }
-                }}
               >
                 <div className="flex items-center justify-between gap-3">
                   <label className="font-semibold" htmlFor={gramsInputId}>
@@ -123,39 +109,35 @@ export function FoodLogItem({ log, editable = true }: FoodLogItemProps) {
                   name="grams"
                   type="text"
                 />
-                <OfflineMutationNotice />
                 <button
                   className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 font-semibold text-primary-foreground transition hover:bg-[#49C995] disabled:cursor-not-allowed disabled:opacity-70"
-                  disabled={!isOnline}
-                  title={!isOnline ? offlineMutationMessage : undefined}
+                  disabled={isUpdatePending}
                   type="submit"
                 >
                   <Save aria-hidden="true" className="h-4 w-4" />
-                  Save
+                  {isUpdatePending ? "Saving..." : "Save"}
                 </button>
+                {updateState.status === "error" && updateState.message ? (
+                  <p className="text-sm font-medium text-coral" role="alert">
+                    {updateState.message}
+                  </p>
+                ) : null}
               </form>
             </details>
-            <form
-              action={deleteAction}
-              onSubmit={(event) => {
-                if (!isOnline) {
-                  event.preventDefault();
-                }
-              }}
-            >
+            <form action={deleteAction}>
               <button
-                aria-label={
-                  isOnline
-                    ? `Delete ${log.name}`
-                    : `Delete ${log.name}. ${offlineMutationMessage}`
-                }
+                aria-label={`Delete ${log.name}`}
                 className="flex h-10 w-10 items-center justify-center rounded-md border border-border text-muted-foreground transition hover:border-coral hover:text-coral disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/35 sm:h-11 sm:w-11"
-                disabled={!isOnline}
-                title={!isOnline ? offlineMutationMessage : undefined}
+                disabled={isDeletePending}
                 type="submit"
               >
                 <Trash2 aria-hidden="true" className="h-4 w-4" />
               </button>
+              {deleteState.status === "error" && deleteState.message ? (
+                <p className="sr-only" role="alert">
+                  {deleteState.message}
+                </p>
+              ) : null}
             </form>
           </div>
         ) : null}

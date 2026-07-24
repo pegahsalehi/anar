@@ -3,6 +3,9 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createSignedImageUrlMap } from "@/lib/storage/food-images";
 import type { FoodListItem, FoodRow } from "@/features/foods/types";
 
+const foodColumns =
+  "id, user_id, name, image_path, calories_per_100g, protein_per_100g, carbohydrates_per_100g, fat_per_100g, notes, is_favorite, created_at, updated_at, deleted_at";
+
 export async function getAuthenticatedFoods(searchTerm?: string) {
   const supabase = await createServerSupabaseClient();
   const {
@@ -16,7 +19,7 @@ export async function getAuthenticatedFoods(searchTerm?: string) {
   const trimmedSearch = searchTerm?.trim();
   let query = supabase
     .from("foods")
-    .select("*")
+    .select(foodColumns)
     .eq("user_id", user.id)
     .is("deleted_at", null)
     .order("is_favorite", { ascending: false })
@@ -59,7 +62,7 @@ export async function getAuthenticatedFoodForEdit(id: string) {
 
   const { data, error } = await supabase
     .from("foods")
-    .select("*")
+    .select(foodColumns)
     .eq("id", id)
     .eq("user_id", user.id)
     .is("deleted_at", null)

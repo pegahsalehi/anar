@@ -1,10 +1,10 @@
 import { Pencil } from "lucide-react";
+import Link from "next/link";
 import { DeleteFoodButton } from "@/features/foods/components/delete-food-button";
 import { FavoriteFoodButton } from "@/features/foods/components/favorite-food-button";
 import type { FoodListItem } from "@/features/foods/types";
 import { FoodImage } from "@/components/foods/food-image";
 import { NutrientChip } from "@/components/nutrition/nutrient-theme";
-import { OnlineOnlyLink } from "@/components/pwa/online-status";
 import { formatCalories, formatDecimal } from "@/lib/format";
 
 type FoodCardProps = {
@@ -57,13 +57,13 @@ export function FoodCard({ food }: FoodCardProps) {
           />
         </dl>
         <div className="flex shrink-0 items-center gap-1.5">
-          <OnlineOnlyLink
+          <Link
             aria-label={`Edit ${food.name}`}
             className="inline-flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground transition hover:bg-surface-soft hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             href={`/foods/${food.id}/edit`}
           >
             <Pencil aria-hidden="true" className="h-4 w-4" />
-          </OnlineOnlyLink>
+          </Link>
           <DeleteFoodButton foodId={food.id} foodName={food.name} />
         </div>
       </div>
