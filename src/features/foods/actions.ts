@@ -14,7 +14,7 @@ import {
   duplicateFoodNameMessage,
   normalizeFoodNameForDuplicate,
 } from "@/features/foods/validation";
-import type { FoodMutationState } from "@/features/foods/types";
+import type { FoodActionState, FoodMutationState } from "@/features/foods/types";
 
 type ServerSupabaseClient = Awaited<ReturnType<typeof createServerSupabaseClient>>;
 
@@ -202,46 +202,75 @@ export async function updateFoodAction(
   redirect("/foods?updated=1");
 }
 
-export async function toggleFavoriteFoodAction(foodId: string, nextFavorite: boolean) {
+export async function toggleFavoriteFoodAction(
+  foodId: string,
+  nextFavorite: boolean,
+  _previousState: FoodActionState,
+): Promise<FoodActionState> {
   const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
   if (!user) {
-    return;
+    return foodActionError("You must be signed in to update foods.");
   }
 
-  await supabase
+  const { data, error } = await supabase
     .from("foods")
     .update({ is_favorite: nextFavorite })
     .eq("id", foodId)
     .eq("user_id", user.id)
-    .is("deleted_at", null);
+    .is("deleted_at", null)
+    .select("id")
+    .maybeSingle();
+
+  if (error || !data) {
+    return foodActionError("The favorite status could not be updated. Please try again.");
+  }
 
   revalidatePath("/foods");
   revalidatePath("/today");
+
+  return {
+    status: "success",
+    message: "Favorite status updated.",
+  };
 }
 
-export async function softDeleteFoodAction(foodId: string) {
+export async function softDeleteFoodAction(
+  foodId: string,
+  _previousState: FoodActionState,
+): Promise<FoodActionState> {
   const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
   if (!user) {
-    return;
+    return foodActionError("You must be signed in to delete foods.");
   }
 
-  await supabase
+  const { data, error } = await supabase
     .from("foods")
     .update({ deleted_at: new Date().toISOString() })
     .eq("id", foodId)
     .eq("user_id", user.id)
-    .is("deleted_at", null);
+    .is("deleted_at", null)
+    .select("id")
+    .maybeSingle();
+
+  if (error || !data) {
+    return foodActionError("The food could not be deleted. Please try again.");
+  }
 
   revalidatePath("/foods");
   revalidatePath("/today");
+
+  return {
+    status: "success",
+    message: "Food deleted.",
+  };
 }
 
 function validationError(
@@ -322,6 +351,13 @@ function mutationError(message: string): FoodMutationState {
     status: "error",
     message,
     fieldErrors: {},
+  };
+}
+
+function foodActionError(message: string): FoodActionState {
+  return {
+    status: "error",
+    message,
   };
 }
 

@@ -18,7 +18,7 @@ const logoAssets = {
   nav: {
     className: "h-auto w-[128px] max-w-full sm:w-[138px]",
     height: 1023,
-    priority: true,
+    priority: false,
     sizes: "145px",
     src: "/brand/anar-logo.png",
     width: 2456,

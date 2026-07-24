@@ -20,7 +20,7 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
   const latestDate = activeDates[0];
 
   return (
-    <div className="space-y-7">
+    <div className="min-w-0 overflow-x-clip space-y-7">
       <PageHeader
         title="History"
         description="Review days that have at least one logged food."

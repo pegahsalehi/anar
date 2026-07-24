@@ -1,11 +1,10 @@
-import type { CSSProperties } from "react";
 import Link from "next/link";
 import { ChartNoAxesColumnIncreasing, ShieldCheck, Timer, type LucideIcon } from "lucide-react";
 import { AnarLogo } from "@/components/brand/anar-logo";
 
 export const landingBackgrounds = {
-  mobile: "/icons/pwa/first-page-mobile.png",
-  desktop: "/images/auth/first-page-desktop.png",
+  mobile: "/images/auth/first-page-mobile-900.webp",
+  desktop: "/images/auth/first-page-desktop-1920.webp",
 };
 
 const desktopFeatures: Array<{ title: string; icon: LucideIcon }> = [
@@ -29,19 +28,27 @@ type PublicLandingPageProps = {
 
 export function PublicLandingPage({ nextPath = "/today" }: PublicLandingPageProps) {
   const loginHref = getLoginHref(nextPath);
-  const backgroundStyle = {
-    "--landing-mobile-background": `url("${landingBackgrounds.mobile}")`,
-    "--landing-desktop-background": `url("${landingBackgrounds.desktop}")`,
-  } as CSSProperties;
 
   return (
     <main
-      className="relative isolate min-h-screen overflow-x-hidden bg-[#FFFCF7] bg-[image:var(--landing-mobile-background)] bg-cover bg-center bg-no-repeat text-[#12352A] lg:bg-[image:var(--landing-desktop-background)]"
+      className="relative isolate min-h-screen overflow-x-hidden bg-[#FFFCF7] text-[#12352A]"
       data-desktop-background={landingBackgrounds.desktop}
       data-mobile-background={landingBackgrounds.mobile}
       data-testid="public-landing-page"
-      style={backgroundStyle}
     >
+      <picture className="absolute inset-0 -z-20 block overflow-hidden">
+        <source media="(min-width: 1024px)" srcSet={landingBackgrounds.desktop} type="image/webp" />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          alt=""
+          className="h-full w-full object-cover object-center"
+          decoding="async"
+          draggable={false}
+          height={2076}
+          src={landingBackgrounds.mobile}
+          width={900}
+        />
+      </picture>
       <div
         aria-hidden="true"
         className="absolute inset-0 -z-10 bg-gradient-to-b from-[#FFFCF7]/0 via-[#FFFCF7]/10 to-[#FFFCF7]/35 lg:bg-gradient-to-r lg:from-[#FFFCF7]/45 lg:via-[#FFFCF7]/10 lg:to-transparent"

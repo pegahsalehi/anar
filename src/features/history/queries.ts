@@ -21,6 +21,18 @@ import type { Database } from "@/types/database";
 
 type FoodLogRow = Database["public"]["Tables"]["food_logs"]["Row"];
 type LogDayRow = Pick<FoodLogRow, "local_log_date">;
+type HistoryDateFoodLogRow = Pick<
+  FoodLogRow,
+  | "id"
+  | "consumed_grams"
+  | "logged_at"
+  | "food_name_snapshot"
+  | "image_path_snapshot"
+  | "calories_per_100g_snapshot"
+  | "protein_per_100g_snapshot"
+  | "carbohydrates_per_100g_snapshot"
+  | "fat_per_100g_snapshot"
+>;
 type ProfileTimezoneRow = Pick<
   Database["public"]["Tables"]["profiles"]["Row"],
   "timezone" | "week_starts_on" | "time_format"
@@ -67,6 +79,9 @@ type HistoryActiveDatesData = {
   streak: LogDayStats;
   error: string | null;
 };
+
+const historyDateLogColumns =
+  "id, consumed_grams, logged_at, food_name_snapshot, image_path_snapshot, calories_per_100g_snapshot, protein_per_100g_snapshot, carbohydrates_per_100g_snapshot, fat_per_100g_snapshot";
 
 export async function getHistoryActiveDates(
   weekStart?: string,
@@ -185,7 +200,7 @@ export async function getHistoryDateData(date: string): Promise<HistoryDateData>
       .maybeSingle(),
     supabase
       .from("food_logs")
-      .select("*")
+      .select(historyDateLogColumns)
       .eq("user_id", user.id)
       .eq("local_log_date", date)
       .order("logged_at", { ascending: false }),
@@ -201,9 +216,9 @@ export async function getHistoryDateData(date: string): Promise<HistoryDateData>
   const activeDateCounts = getActiveDateCounts(activeDateRows);
   const imageUrls = await createSignedImageUrlMap(
     supabase,
-    ((logsResult.data ?? []) as FoodLogRow[]).map((log) => log.image_path_snapshot),
+    ((logsResult.data ?? []) as HistoryDateFoodLogRow[]).map((log) => log.image_path_snapshot),
   );
-  const logRows = (logsResult.data ?? []) as FoodLogRow[];
+  const logRows = (logsResult.data ?? []) as HistoryDateFoodLogRow[];
   const logs: FoodLogListItem[] =
     logRows.map((log) => {
       const consumed = calculateConsumedNutrition(

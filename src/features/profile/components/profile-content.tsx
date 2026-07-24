@@ -10,13 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { useFormStatus } from "react-dom";
-import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
-import {
-  OfflineMutationNotice,
-  offlineMutationMessage,
-  useOnlineStatus,
-} from "@/components/pwa/online-status";
 import { UserAvatar } from "@/components/user/user-avatar";
 import { LogoutButton } from "@/features/auth/components/logout-button";
 import {
@@ -97,7 +91,6 @@ export function ProfileContent({ data }: ProfileContentProps) {
 function DeleteAccountDangerZone() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const deleteButtonRef = useRef<HTMLButtonElement>(null);
-  const { isOnline } = useOnlineStatus();
 
   function closeDialog() {
     setIsDialogOpen(false);
@@ -121,10 +114,8 @@ function DeleteAccountDangerZone() {
         </div>
         <button
           className="inline-flex min-h-11 items-center justify-center rounded-md border border-[#DE2624] px-5 py-2.5 text-sm font-semibold text-[#B51E1C] transition hover:bg-[#DE2624]/10 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DE2624]/35 focus-visible:ring-offset-2 focus-visible:ring-offset-card"
-          disabled={!isOnline}
           onClick={() => setIsDialogOpen(true)}
           ref={deleteButtonRef}
-          title={!isOnline ? offlineMutationMessage : undefined}
           type="button"
         >
           Delete account
@@ -145,7 +136,6 @@ function DeleteAccountModal({ onCancel }: { onCancel: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const confirmationInputRef = useRef<HTMLInputElement>(null);
   const canDelete = confirmation === "DELETE";
-  const { isOnline } = useOnlineStatus();
 
   useEffect(() => {
     window.requestAnimationFrame(() => confirmationInputRef.current?.focus());
@@ -225,11 +215,6 @@ function DeleteAccountModal({ onCancel }: { onCancel: () => void }) {
         <form
           action={formAction}
           className="mt-5 space-y-5"
-          onSubmit={(event) => {
-            if (!isOnline) {
-              event.preventDefault();
-            }
-          }}
         >
           {state.message ? (
             <p
@@ -273,7 +258,6 @@ function DeleteAccountModal({ onCancel }: { onCancel: () => void }) {
           <p aria-live="polite" className="text-sm font-medium text-muted-foreground" role="status">
             {isPending ? "Deleting account..." : ""}
           </p>
-          <OfflineMutationNotice />
 
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
             <button
@@ -286,8 +270,7 @@ function DeleteAccountModal({ onCancel }: { onCancel: () => void }) {
             </button>
             <button
               className="inline-flex min-h-11 items-center justify-center rounded-md bg-[#DE2624] px-5 py-2.5 text-sm font-semibold text-white shadow-soft transition hover:bg-[#B51E1C] disabled:cursor-not-allowed disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DE2624]/35 focus-visible:ring-offset-2 focus-visible:ring-offset-card"
-              disabled={isPending || !canDelete || !isOnline}
-              title={!isOnline ? offlineMutationMessage : undefined}
+              disabled={isPending || !canDelete}
               type="submit"
             >
               {isPending ? "Deleting..." : "Permanently delete account"}
@@ -310,8 +293,6 @@ function ProfileHeader({
   memberSince: string;
   onEdit: () => void;
 }) {
-  const { isOnline } = useOnlineStatus();
-
   return (
     <section className="rounded-md border border-border bg-card p-4 shadow-sm sm:p-6">
       <div
@@ -336,9 +317,7 @@ function ProfileHeader({
         </div>
         <button
           className="inline-flex min-h-10 w-fit shrink-0 items-center justify-center rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-soft transition hover:bg-[#49C995] active:bg-[#38B982] disabled:cursor-not-allowed disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card sm:min-h-11 sm:px-5 sm:py-2.5 sm:text-sm"
-          disabled={!isOnline}
           onClick={onEdit}
-          title={!isOnline ? offlineMutationMessage : undefined}
           type="button"
         >
           Edit profile
@@ -456,8 +435,6 @@ function ProfileEditorModal({
   const avatarGroupRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const processedProfileStateRef = useRef<ProfileIdentityValues | null>(null);
-  const router = useRouter();
-  const { isOnline } = useOnlineStatus();
   const hasChanges =
     draftValues.avatarId !== initialValues.avatarId ||
     draftValues.displayName.trim() !== initialValues.displayName;
@@ -487,12 +464,11 @@ function ProfileEditorModal({
       state.profile,
       state.status === "success" ? (state.message ?? "Profile saved.") : "Profile details saved.",
     );
-    router.refresh();
 
     if (state.status === "success") {
       onClose();
     }
-  }, [onClose, onSaved, router, state.message, state.profile, state.profileUpdated, state.status]);
+  }, [onClose, onSaved, state.message, state.profile, state.profileUpdated, state.status]);
 
   useEffect(() => {
     if (state.status !== "error") {
@@ -514,11 +490,6 @@ function ProfileEditorModal({
   }, [state.fieldErrors, state.status]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    if (!isOnline) {
-      event.preventDefault();
-      return;
-    }
-
     if (!hasChanges) {
       event.preventDefault();
     }
@@ -649,7 +620,6 @@ function ProfileEditorModal({
           />
 
           <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-            <OfflineMutationNotice className="sm:mr-auto sm:self-center" />
             <button
               className="inline-flex min-h-11 items-center justify-center rounded-md border border-border px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-surface-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onClick={handleCancel}
@@ -719,13 +689,11 @@ function AvatarPicker({
 
 function ProfileSaveButton({ disabled }: { disabled: boolean }) {
   const { pending } = useFormStatus();
-  const { isOnline } = useOnlineStatus();
 
   return (
     <button
       className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-soft transition hover:bg-[#49C995] active:bg-[#38B982] disabled:cursor-not-allowed disabled:opacity-70"
-      disabled={pending || disabled || !isOnline}
-      title={!isOnline ? offlineMutationMessage : undefined}
+      disabled={pending || disabled}
       type="submit"
     >
       {pending ? "Saving..." : "Save profile"}

@@ -1,13 +1,11 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { OnlineStatusProvider } from "@/components/pwa/online-status";
 import { ProfileContent } from "@/features/profile/components/profile-content";
 import type { ProfilePageData } from "@/features/profile/types";
 
-const { deleteAccountActionMock, refreshMock } = vi.hoisted(() => ({
+const { deleteAccountActionMock } = vi.hoisted(() => ({
   deleteAccountActionMock: vi.fn(),
-  refreshMock: vi.fn(),
 }));
 
 vi.mock("@/components/user/user-avatar", () => ({
@@ -33,12 +31,6 @@ vi.mock("@/components/user/user-avatar", () => ({
   ),
 }));
 
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({
-    refresh: refreshMock,
-  }),
-}));
-
 vi.mock("@/features/profile/delete-account-action", () => ({
   deleteAccountAction: deleteAccountActionMock,
 }));
@@ -57,7 +49,6 @@ vi.mock("@/features/auth/components/logout-button", () => ({
 
 describe("ProfileContent delete account modal", () => {
   beforeEach(() => {
-    setNavigatorOnline(true);
     vi.clearAllMocks();
     deleteAccountActionMock.mockResolvedValue({
       status: "idle",
@@ -135,7 +126,6 @@ describe("ProfileContent delete account modal", () => {
 
 describe("ProfileContent mobile layout", () => {
   beforeEach(() => {
-    setNavigatorOnline(true);
     vi.clearAllMocks();
   });
 
@@ -187,21 +177,6 @@ describe("ProfileContent mobile layout", () => {
     expect(within(stats).getByText("42")).toBeInTheDocument();
   });
 
-  it("keeps profile data visible while disabling profile mutations offline", () => {
-    setNavigatorOnline(false);
-
-    render(
-      <OnlineStatusProvider>
-        <ProfileContent data={profilePageData} />
-      </OnlineStatusProvider>,
-    );
-
-    expect(screen.getByRole("heading", { name: "Pegah" })).toBeInTheDocument();
-    expect(screen.getByText("peg@example.com")).toBeInTheDocument();
-    expect(screen.getByText("3 days")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Edit profile" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Delete account" })).toBeDisabled();
-  });
 });
 
 const profilePageData: ProfilePageData = {
@@ -216,10 +191,3 @@ const profilePageData: ProfilePageData = {
     foodsLogged: 42,
   },
 };
-
-function setNavigatorOnline(isOnline: boolean) {
-  Object.defineProperty(window.navigator, "onLine", {
-    configurable: true,
-    value: isOnline,
-  });
-}

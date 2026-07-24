@@ -1,6 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { OnlineStatusProvider } from "@/components/pwa/online-status";
+import { describe, expect, it, vi } from "vitest";
 import { DailyNutritionTargetsForm } from "@/features/settings/components/daily-nutrition-targets-form";
 
 vi.mock("next/navigation", () => ({
@@ -14,10 +13,6 @@ vi.mock("@/features/settings/actions", () => ({
 }));
 
 describe("DailyNutritionTargetsForm", () => {
-  beforeEach(() => {
-    setNavigatorOnline(true);
-  });
-
   it("renders a compact responsive targets layout without hatched nutrient panels", () => {
     const { container } = render(
       <DailyNutritionTargetsForm
@@ -50,32 +45,4 @@ describe("DailyNutritionTargetsForm", () => {
     }
   });
 
-  it("keeps target values visible but disables saving while offline", () => {
-    setNavigatorOnline(false);
-
-    render(
-      <OnlineStatusProvider>
-        <DailyNutritionTargetsForm
-          effectiveDate="2026-07-22"
-          initialValues={{
-            caloriesTarget: 1600,
-            proteinTarget: 105,
-            carbohydratesTarget: 205,
-            fatTarget: 60,
-          }}
-        />
-      </OnlineStatusProvider>,
-    );
-
-    expect(screen.getByDisplayValue("1600")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save targets" })).toBeDisabled();
-    expect(screen.getByText("Available when you're back online.")).toBeInTheDocument();
-  });
 });
-
-function setNavigatorOnline(isOnline: boolean) {
-  Object.defineProperty(window.navigator, "onLine", {
-    configurable: true,
-    value: isOnline,
-  });
-}

@@ -22,8 +22,18 @@ export type FoodMutationState = {
   fieldErrors: Partial<Record<keyof FoodFormValues | "image", string>>;
 };
 
+export type FoodActionState = {
+  status: "idle" | "error" | "success";
+  message: string | null;
+};
+
 export const initialFoodMutationState: FoodMutationState = {
   status: "idle",
   message: null,
   fieldErrors: {},
+};
+
+export const initialFoodActionState: FoodActionState = {
+  status: "idle",
+  message: null,
 };

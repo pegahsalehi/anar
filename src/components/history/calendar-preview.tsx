@@ -41,7 +41,7 @@ export function CalendarPreview({
   const handleDateSelect = onDateSelect;
 
   return (
-    <section className="rounded-md border border-border bg-card p-5 shadow-sm">
+    <section className="min-w-0 rounded-md border border-border bg-card p-5 shadow-sm">
       <div>
         <h2 className="font-semibold text-card-foreground">{monthLabel}</h2>
         {selectedDate ? <p className="mt-1 text-xs text-muted-foreground">{selectedDate}</p> : null}

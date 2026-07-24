@@ -1,7 +1,7 @@
 import { ImagePlus, Plus, Search } from "lucide-react";
+import Link from "next/link";
 import { FoodCard } from "@/components/foods/food-card";
 import { PageHeader } from "@/components/layout/page-header";
-import { OnlineOnlyLink } from "@/components/pwa/online-status";
 import { IllustratedEmptyState } from "@/components/ui/illustrated-empty-state";
 import { getAuthenticatedFoods } from "@/features/foods/queries";
 
@@ -30,13 +30,13 @@ export default async function FoodsPage({ searchParams }: FoodsPageProps) {
         title="Food Library"
         description="Your reusable foods with nutrition values per 100 g."
         action={
-          <OnlineOnlyLink
+          <Link
             className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground shadow-soft transition hover:bg-[#49C995] active:bg-[#38B982] sm:min-h-12 sm:px-5 sm:py-3"
             href="/foods/new"
           >
             <Plus aria-hidden="true" className="h-5 w-5" />
             New food
-          </OnlineOnlyLink>
+          </Link>
         }
       />
 
@@ -87,7 +87,7 @@ export default async function FoodsPage({ searchParams }: FoodsPageProps) {
           illustrationSrc="/images/empty-states/nutrition-book.png"
           mobileCompact={isEmptyLibrary}
           action={
-            <OnlineOnlyLink
+            <Link
               className={
                 isEmptyLibrary
                   ? "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground shadow-soft transition hover:bg-[#49C995] active:bg-[#38B982] sm:min-h-12 sm:gap-2 sm:px-5 sm:py-3 sm:text-base"
@@ -97,7 +97,7 @@ export default async function FoodsPage({ searchParams }: FoodsPageProps) {
             >
               <ImagePlus aria-hidden="true" className="h-5 w-5" />
               Create food
-            </OnlineOnlyLink>
+            </Link>
           }
         />
       )}

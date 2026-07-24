@@ -42,6 +42,7 @@ export type TodayDashboardData = {
   goals: NutritionTargets;
   totals: NutritionValues;
   progress: DailyNutritionProgress;
+  foodCount: number;
   foods: TodayFoodOption[];
   quickFoods: TodayFoodOption[];
   logs: TodayFoodLogItem[];
@@ -60,8 +61,23 @@ export type LogFoodMutationState = {
   fieldErrors: Partial<Record<"foodId" | "grams", string>>;
 };
 
+export type FoodLogActionState = {
+  status: "idle" | "error" | "success";
+  message: string | null;
+};
+
+export type LogFoodOptionsResult = {
+  foods: TodayFoodOption[];
+  error: string | null;
+};
+
 export const initialLogFoodMutationState: LogFoodMutationState = {
   status: "idle",
   message: null,
   fieldErrors: {},
+};
+
+export const initialFoodLogActionState: FoodLogActionState = {
+  status: "idle",
+  message: null,
 };
