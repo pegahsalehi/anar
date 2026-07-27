@@ -41,10 +41,15 @@ export function calculateLogDayStats(
     previousDate = date;
   });
 
+  const yesterday = previousISODate(today);
   let currentStreak = 0;
-  let cursor = today;
+  let cursor = uniqueDates.has(today)
+    ? today
+    : uniqueDates.has(yesterday)
+      ? yesterday
+      : null;
 
-  while (uniqueDates.has(cursor)) {
+  while (cursor && uniqueDates.has(cursor)) {
     currentStreak += 1;
     cursor = previousISODate(cursor);
   }

@@ -101,6 +101,15 @@ const mobilePerformanceMigration = fs.readFileSync(
   ),
   "utf8",
 );
+const preserveCurrentStreakMigration = fs.readFileSync(
+  path.join(
+    process.cwd(),
+    "supabase",
+    "migrations",
+    "20260727130000_preserve_current_streak_during_today.sql",
+  ),
+  "utf8",
+);
 
 describe("Supabase migrations", () => {
   it("grant app-owned tables only to authenticated", () => {
@@ -334,5 +343,32 @@ describe("Supabase migrations", () => {
     expect(mobilePerformanceMigration).toContain(
       "food_logs_user_local_log_date_logged_at_id_idx",
     );
+  });
+
+  it("preserves current streaks through the in-progress local day in Today RPCs", () => {
+    expect(preserveCurrentStreakMigration).toContain(
+      "create or replace function public.get_today_log_day_stats",
+    );
+    expect(preserveCurrentStreakMigration).toContain(
+      "create or replace function public.get_today_dashboard",
+    );
+    expect(preserveCurrentStreakMigration.match(/security invoker/g)).toHaveLength(2);
+    expect(preserveCurrentStreakMigration.match(/set search_path = public/g)).toHaveLength(2);
+    expect(preserveCurrentStreakMigration.match(/where food_logs\.user_id = auth\.uid\(\)/g))
+      .toHaveLength(3);
+    expect(preserveCurrentStreakMigration.match(/streaks\.end_date = p_today\r?\n/g))
+      .toHaveLength(2);
+    expect(preserveCurrentStreakMigration.match(/streaks\.end_date = p_today - 1/g))
+      .toHaveLength(2);
+    expect(preserveCurrentStreakMigration.match(/order by streaks\.end_date desc/g))
+      .toHaveLength(2);
+    expect(preserveCurrentStreakMigration.match(/limit 1/g)).toHaveLength(3);
+    expect(preserveCurrentStreakMigration).toContain(
+      "grant execute on function public.get_today_log_day_stats(date) to authenticated;",
+    );
+    expect(preserveCurrentStreakMigration).toContain(
+      "grant execute on function public.get_today_dashboard(date, integer) to authenticated;",
+    );
+    expect(preserveCurrentStreakMigration).not.toMatch(/p_user_id/i);
   });
 });
