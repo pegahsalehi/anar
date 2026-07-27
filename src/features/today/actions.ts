@@ -10,8 +10,18 @@ import type {
   LogFoodOptionsResult,
 } from "@/features/today/types";
 import { getLocalISODate } from "@/lib/dates";
-import { createSignedImageUrlMap } from "@/lib/storage/food-images";
+import {
+  createSignedImageUrlMap,
+  getFoodDisplayImagePath,
+} from "@/lib/storage/food-images";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import type { Database } from "@/types/database";
+
+type LogFoodOptionRow =
+  Database["public"]["Functions"]["search_log_food_options"]["Returns"][number];
+
+const logFoodOptionsLimit = 20;
+const maxLogFoodSearchLength = 120;
 
 export async function addFoodLogAction(
   _previousState: LogFoodMutationState,
@@ -35,7 +45,7 @@ export async function addFoodLogAction(
   const { data: food, error: foodError } = await supabase
     .from("foods")
     .select(
-      "id, name, image_path, calories_per_100g, protein_per_100g, carbohydrates_per_100g, fat_per_100g",
+      "id, name, image_path, thumbnail_path, calories_per_100g, protein_per_100g, carbohydrates_per_100g, fat_per_100g",
     )
     .eq("id", parsed.data.foodId)
     .eq("user_id", user.id)
@@ -72,7 +82,9 @@ export async function addFoodLogAction(
   };
 }
 
-export async function getLogFoodOptionsAction(): Promise<LogFoodOptionsResult> {
+export async function getLogFoodOptionsAction(
+  searchTerm = "",
+): Promise<LogFoodOptionsResult> {
   const supabase = await createServerSupabaseClient();
   const {
     data: { user },
@@ -85,15 +97,10 @@ export async function getLogFoodOptionsAction(): Promise<LogFoodOptionsResult> {
     };
   }
 
-  const { data, error } = await supabase
-    .from("foods")
-    .select(
-      "id, name, calories_per_100g, protein_per_100g, carbohydrates_per_100g, fat_per_100g, is_favorite, created_at",
-    )
-    .eq("user_id", user.id)
-    .is("deleted_at", null)
-    .order("is_favorite", { ascending: false })
-    .order("created_at", { ascending: false });
+  const { data, error } = await supabase.rpc("search_log_food_options", {
+    p_limit: logFoodOptionsLimit,
+    p_query: searchTerm.trim().slice(0, maxLogFoodSearchLength),
+  });
 
   if (error || !data) {
     return {
@@ -102,11 +109,17 @@ export async function getLogFoodOptionsAction(): Promise<LogFoodOptionsResult> {
     };
   }
 
+  const rows = (data ?? []) as LogFoodOptionRow[];
+  const imageUrls = await createSignedImageUrlMap(
+    supabase,
+    rows.map(getFoodDisplayImagePath),
+  );
+
   return {
-    foods: data.map((food) => ({
+    foods: rows.map((food) => ({
       id: food.id,
       name: food.name,
-      imageUrl: null,
+      imageUrl: getSignedLogFoodOptionImageUrl(food, imageUrls),
       is_favorite: food.is_favorite,
       calories_per_100g: food.calories_per_100g,
       protein_per_100g: food.protein_per_100g,
@@ -115,33 +128,6 @@ export async function getLogFoodOptionsAction(): Promise<LogFoodOptionsResult> {
     })),
     error: null,
   };
-}
-
-export async function getLogFoodImageUrlAction(foodId: string): Promise<string | null> {
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    return null;
-  }
-
-  const { data, error } = await supabase
-    .from("foods")
-    .select("image_path")
-    .eq("id", foodId)
-    .eq("user_id", user.id)
-    .is("deleted_at", null)
-    .maybeSingle();
-
-  if (error || !data?.image_path) {
-    return null;
-  }
-
-  const imageUrls = await createSignedImageUrlMap(supabase, [data.image_path]);
-
-  return imageUrls.get(data.image_path) ?? null;
 }
 
 export async function updateFoodLogGramsAction(
@@ -262,4 +248,13 @@ function foodLogActionError(message: string): FoodLogActionState {
     status: "error",
     message,
   };
+}
+
+function getSignedLogFoodOptionImageUrl(
+  food: LogFoodOptionRow,
+  imageUrls: Map<string, string>,
+) {
+  const imagePath = getFoodDisplayImagePath(food);
+
+  return imagePath ? imageUrls.get(imagePath) ?? null : null;
 }

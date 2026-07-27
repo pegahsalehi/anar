@@ -39,10 +39,116 @@ describe("calculateLogDayStats", () => {
     });
   });
 
-  it("returns a zero current streak when today has no log", () => {
-    expect(calculateLogDayStats(["2026-07-17"], "2026-07-18")).toMatchObject({
+  it("preserves a Friday-Sunday streak throughout Monday before food is logged", () => {
+    const stats = calculateLogDayStats(
+      ["2026-07-24", "2026-07-25", "2026-07-26"],
+      "2026-07-27",
+    );
+
+    expect(stats).toMatchObject({
+      currentStreak: 3,
+      longestStreak: 3,
+      activeDays: 3,
+    });
+    expect(stats.weekDays[0]).toMatchObject({
+      date: "2026-07-27",
+      isComplete: false,
+      isToday: true,
+    });
+    expect(stats.weekDays.map((day) => day.isComplete)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it("extends the current streak when today becomes active", () => {
+    expect(
+      calculateLogDayStats(
+        ["2026-07-24", "2026-07-25", "2026-07-26", "2026-07-27"],
+        "2026-07-27",
+      ),
+    ).toMatchObject({
+      currentStreak: 4,
+      longestStreak: 4,
+      activeDays: 4,
+    });
+  });
+
+  it("returns zero after a full missing local day has ended", () => {
+    expect(
+      calculateLogDayStats(
+        ["2026-07-24", "2026-07-25", "2026-07-26"],
+        "2026-07-28",
+      ),
+    ).toMatchObject({
       currentStreak: 0,
+      longestStreak: 3,
+      activeDays: 3,
+    });
+  });
+
+  it("preserves yesterday-ending current streaks across month boundaries", () => {
+    expect(
+      calculateLogDayStats(
+        ["2026-07-30", "2026-07-31", "2026-08-01"],
+        "2026-08-02",
+      ),
+    ).toMatchObject({
+      currentStreak: 3,
+      longestStreak: 3,
+      activeDays: 3,
+    });
+  });
+
+  it("preserves yesterday-ending current streaks across year boundaries", () => {
+    expect(
+      calculateLogDayStats(
+        ["2026-12-30", "2026-12-31", "2027-01-01"],
+        "2027-01-02",
+      ),
+    ).toMatchObject({
+      currentStreak: 3,
+      longestStreak: 3,
+      activeDays: 3,
+    });
+  });
+
+  it("counts duplicate logs on one date as one active streak day", () => {
+    expect(
+      calculateLogDayStats(
+        ["2026-07-24", "2026-07-24", "2026-07-25", "2026-07-26", "2026-07-26"],
+        "2026-07-27",
+      ),
+    ).toMatchObject({
+      currentStreak: 3,
+      longestStreak: 3,
+      activeDays: 3,
+    });
+  });
+
+  it("returns zero when neither today nor yesterday is active", () => {
+    expect(calculateLogDayStats(["2026-07-17"], "2026-07-19")).toMatchObject({
+      currentStreak: 0,
+      longestStreak: 1,
       activeDays: 1,
+    });
+  });
+
+  it("handles local ISO dates even when a profile timezone differs from UTC", () => {
+    const localDateInPositiveOffset = "2026-07-27";
+
+    expect(
+      calculateLogDayStats(
+        ["2026-07-24", "2026-07-25", "2026-07-26"],
+        localDateInPositiveOffset,
+      ),
+    ).toMatchObject({
+      currentStreak: 3,
     });
   });
 
@@ -100,6 +206,38 @@ describe("calculateLogDayStats", () => {
       false,
       true,
       true,
+      false,
+    ]);
+  });
+
+  it("renders an RPC aggregate streak separately from current-week activity", () => {
+    const stats = buildLogDayStatsFromAggregate(
+      {
+        currentStreak: 3,
+        longestStreak: 3,
+        activeDays: 3,
+        recentActiveDates: [],
+      },
+      "2026-07-27",
+    );
+
+    expect(stats).toMatchObject({
+      currentStreak: 3,
+      longestStreak: 3,
+      activeDays: 3,
+    });
+    expect(stats.weekDays[0]).toMatchObject({
+      date: "2026-07-27",
+      isComplete: false,
+      isToday: true,
+    });
+    expect(stats.weekDays.map((day) => day.isComplete)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
       false,
     ]);
   });

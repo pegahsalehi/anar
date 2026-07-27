@@ -128,7 +128,7 @@ describe("food image validation", () => {
 
     expect(validateOptionalFoodImage(file)).toEqual({
       ok: false,
-      error: "Images must be 1 MB or smaller.",
+      error: "Image request was too large. Please choose a smaller image.",
     });
   });
 });

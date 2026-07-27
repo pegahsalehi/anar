@@ -1,4 +1,5 @@
 import { PageHeader } from "@/components/layout/page-header";
+import { StreakCard } from "@/components/nutrition/streak-card";
 import { HistoryPageContent } from "@/features/history/components/history-page-content";
 import { getHistoryActiveDates } from "@/features/history/queries";
 
@@ -30,11 +31,11 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
           {error}
         </p>
       ) : null}
+      <StreakCard {...streak} />
       <HistoryPageContent
         activeDateCounts={activeDateCounts}
         activeDates={activeDates}
         selectedDate={latestDate}
-        streak={streak}
         weeklyProgress={weeklyProgress}
       />
     </div>

@@ -20,7 +20,7 @@ export const getServerAuthContext = cache(async () => {
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
-    .select("display_name, avatar_id, timezone, time_format")
+    .select("display_name, avatar_id, timezone, week_starts_on, time_format")
     .eq("id", user.id)
     .maybeSingle();
 

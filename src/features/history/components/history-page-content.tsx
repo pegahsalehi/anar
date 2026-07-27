@@ -9,14 +9,11 @@ import {
   type HistoryDayDetailsResult,
 } from "@/features/history/actions";
 import type { WeeklyProgressData } from "@/features/history/types";
-import type { LogDayStats } from "@/features/today/streaks";
-import { StreakCard } from "@/components/nutrition/streak-card";
 
 type HistoryPageContentProps = {
   activeDates: string[];
   activeDateCounts?: Record<string, number>;
   selectedDate?: string;
-  streak: LogDayStats;
   weeklyProgress: WeeklyProgressData;
 };
 
@@ -30,7 +27,6 @@ export function HistoryPageContent({
   activeDates,
   activeDateCounts,
   selectedDate,
-  streak,
   weeklyProgress,
 }: HistoryPageContentProps) {
   const [details, setDetails] = useState<DayDetailsState>({
@@ -60,7 +56,6 @@ export function HistoryPageContent({
 
   return (
     <>
-      <StreakCard {...streak} />
       <div
         className="grid min-w-0 gap-6 xl:grid-cols-[22rem_minmax(0,1fr)]"
         data-testid="history-content-grid"
@@ -72,7 +67,7 @@ export function HistoryPageContent({
           selectedDate={selectedDate}
           weekStartsOn={weeklyProgress.weekStartsOn}
         />
-        <WeeklyProgressChart data={weeklyProgress} onDateSelect={openDayDetails} />
+        <WeeklyProgressChart data={weeklyProgress} />
       </div>
       {details.status !== "idle" ? (
         <HistoryDayDetailsDialog
@@ -136,7 +131,7 @@ function HistoryDayDetailsDialog({
     <div
       aria-labelledby={titleId}
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/25 px-[max(0.75rem,env(safe-area-inset-left))] py-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-sm [padding-bottom:max(0.75rem,env(safe-area-inset-bottom))] [padding-right:max(0.75rem,env(safe-area-inset-right))] sm:px-4 sm:py-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/25 px-[max(0.75rem,env(safe-area-inset-left))] py-[max(0.75rem,env(safe-area-inset-top))] [padding-bottom:max(0.75rem,env(safe-area-inset-bottom))] [padding-right:max(0.75rem,env(safe-area-inset-right))] sm:px-4 sm:py-6 sm:backdrop-blur-sm"
       onClick={(event) => {
         if (event.target === event.currentTarget) {
           onClose();

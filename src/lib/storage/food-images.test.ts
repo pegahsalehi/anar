@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildFoodImagePath,
+  buildFoodThumbnailPath,
   createSignedImageUrlMap,
   foodImagesBucket,
+  getFoodDisplayImagePath,
   maxFoodImageSizeBytes,
+  maxFoodThumbnailSizeBytes,
   removeFoodImage,
+  removeFoodImageVariants,
+  validatePreparedFoodImageSignature,
   validateFoodImage,
   type FoodImageFile,
 } from "@/lib/storage/food-images";
@@ -25,6 +30,27 @@ describe("food image storage helpers", () => {
     );
   });
 
+  it("stores thumbnails under a private user thumbnail folder", () => {
+    expect(buildFoodThumbnailPath("user-123/food-original.jpg", "image/webp")).toBe(
+      "user-123/thumbs/food-original.webp",
+    );
+  });
+
+  it("prefers thumbnail paths for display while falling back for legacy images", () => {
+    expect(
+      getFoodDisplayImagePath({
+        image_path: "user-123/original.webp",
+        thumbnail_path: "user-123/thumbs/original.webp",
+      }),
+    ).toBe("user-123/thumbs/original.webp");
+    expect(
+      getFoodDisplayImagePath({
+        image_path: "user-123/original.webp",
+        thumbnail_path: null,
+      }),
+    ).toBe("user-123/original.webp");
+  });
+
   it("validates allowed type and size", () => {
     const file = createImageFile({ name: "food.jpg", type: "image/jpeg" });
 
@@ -42,6 +68,35 @@ describe("food image storage helpers", () => {
       ok: false,
       error: "Images must be 1 MB or smaller.",
     });
+  });
+
+  it("validates prepared image bytes against the declared upload type", async () => {
+    await expect(
+      validatePreparedFoodImageSignature(
+        createImageFile({
+          content: bytes(0xff, 0xd8, 0xff, 0xe0),
+          name: "food.jpg",
+          type: "image/jpeg",
+        }),
+        "bad image",
+      ),
+    ).resolves.toEqual({ ok: true, detectedType: "image/jpeg" });
+
+    await expect(
+      validatePreparedFoodImageSignature(
+        createImageFile({
+          content: bytes(0xff, 0xd8, 0xff, 0xe0),
+          name: "food.webp",
+          type: "image/webp",
+        }),
+        "bad image",
+      ),
+    ).resolves.toEqual({ ok: false, error: "bad image" });
+  });
+
+  it("keeps prepared original and thumbnail limits bounded for Server Actions", () => {
+    expect(maxFoodImageSizeBytes).toBe(1024 * 1024);
+    expect(maxFoodThumbnailSizeBytes).toBe(256 * 1024);
   });
 
   it("does not pass the public fallback image to signed URL creation", async () => {
@@ -78,21 +133,57 @@ describe("food image storage helpers", () => {
     expect(from).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
   });
+
+  it("removes original and thumbnail variants without duplicate storage calls", async () => {
+    const remove = vi.fn();
+    const from = vi.fn(() => ({ remove }));
+    const supabase = {
+      storage: { from },
+    };
+
+    await removeFoodImageVariants(supabase as never, [
+      "user-123/original.webp",
+      "user-123/thumbs/original.webp",
+      "user-123/thumbs/original.webp",
+      DEFAULT_FOOD_IMAGE_SRC,
+    ]);
+
+    expect(from).toHaveBeenCalledWith(foodImagesBucket);
+    expect(remove).toHaveBeenCalledWith([
+      "user-123/original.webp",
+      "user-123/thumbs/original.webp",
+    ]);
+  });
 });
 
 function createImageFile({
   name,
   type,
   size = 1024,
+  content,
 }: {
   name: string;
   type: string;
   size?: number;
+  content?: Uint8Array;
 }) {
+  const data = content ?? new Uint8Array(size);
+  const buffer = data.buffer.slice(
+    data.byteOffset,
+    data.byteOffset + data.byteLength,
+  ) as ArrayBuffer;
+
   return {
     name,
     type,
     size,
-    arrayBuffer: async () => new ArrayBuffer(size),
+    arrayBuffer: async () => buffer,
+    slice: (start = 0, end = data.byteLength) => ({
+      arrayBuffer: async () => buffer.slice(start, end),
+    }),
   } as unknown as FoodImageFile;
+}
+
+function bytes(...values: number[]) {
+  return new Uint8Array(values);
 }

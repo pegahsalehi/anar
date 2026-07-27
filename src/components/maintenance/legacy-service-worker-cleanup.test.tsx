@@ -58,6 +58,7 @@ describe("LegacyServiceWorkerCleanup", () => {
     });
     expect(cacheDelete).toHaveBeenCalledWith("anar-static-old");
     expect(cacheDelete).not.toHaveBeenCalledWith("other-cache");
+    expect(window.localStorage.getItem("anar-legacy-sw-cleanup-v2")).toBe("done");
     expect(window.location.reload).not.toHaveBeenCalled();
 
     render(<LegacyServiceWorkerCleanup />);
@@ -80,8 +81,9 @@ describe("LegacyServiceWorkerCleanup", () => {
     render(<LegacyServiceWorkerCleanup />);
 
     await waitFor(() => {
-      expect(window.localStorage.getItem("anar-legacy-sw-cleanup-v1")).toBe("done");
+      expect(window.localStorage.getItem("anar-legacy-sw-cleanup-v2:attempts")).toBe("1");
     });
+    expect(window.localStorage.getItem("anar-legacy-sw-cleanup-v2")).toBeNull();
     expect(window.location.reload).not.toHaveBeenCalled();
   });
 
@@ -98,9 +100,25 @@ describe("LegacyServiceWorkerCleanup", () => {
     render(<LegacyServiceWorkerCleanup />);
 
     await waitFor(() => {
-      expect(window.localStorage.getItem("anar-legacy-sw-cleanup-v1")).toBe("done");
+      expect(window.localStorage.getItem("anar-legacy-sw-cleanup-v2")).toBe("done");
     });
     expect(window.location.reload).not.toHaveBeenCalled();
+  });
+
+  it("reloads a controlled page once after unregistering a legacy worker", async () => {
+    const unregister = vi.fn().mockResolvedValue(true);
+
+    installServiceWorkerMock({
+      controller: {},
+      getRegistrations: vi.fn().mockResolvedValue([{ unregister }]),
+    });
+
+    render(<LegacyServiceWorkerCleanup />);
+
+    await waitFor(() => {
+      expect(window.localStorage.getItem("anar-legacy-sw-cleanup-v2")).toBe("done");
+    });
+    expect(window.location.reload).toHaveBeenCalledTimes(1);
   });
 
   it("does not require cancelIdleCallback when idle scheduling exists", async () => {

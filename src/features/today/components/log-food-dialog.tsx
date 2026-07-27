@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
+  type FocusEvent,
   type KeyboardEvent,
   type FormEvent,
   useActionState,
@@ -18,7 +18,6 @@ import { Check, Plus, Utensils, X } from "lucide-react";
 import { FoodImage } from "@/components/foods/food-image";
 import {
   addFoodLogAction,
-  getLogFoodImageUrlAction,
   getLogFoodOptionsAction,
 } from "@/features/today/actions";
 import {
@@ -29,41 +28,39 @@ import { formatCalories, formatDecimal } from "@/lib/format";
 
 const FOOD_RESULT_LIMIT = 20;
 const LOAD_FOODS_ERROR_MESSAGE = "Saved foods could not be loaded. Please try again.";
+const SEARCH_DEBOUNCE_MS = 250;
+const defaultGramsInput = "100";
 
 type LogFoodDialogProps = {
-  foodCount: number;
   initialFoods: TodayFoodOption[];
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   selectedFoodId: string | null;
 };
+type FoodInputState = "pristine" | "cleared" | "edited" | "selected";
+type GramsInputState = "pristine" | "cleared" | "edited";
 
 export function LogFoodDialog({
-  foodCount,
   initialFoods,
   isOpen,
   onOpenChange,
   selectedFoodId,
 }: LogFoodDialogProps) {
-  const router = useRouter();
   const comboboxId = useId();
   const listboxId = useId();
   const [state, formAction] = useActionState(addFoodLogAction, initialLogFoodMutationState);
   const [foods, setFoods] = useState(initialFoods);
   const [foodId, setFoodId] = useState("");
   const [searchText, setSearchText] = useState("");
-  const [gramsInput, setGramsInput] = useState("100");
+  const [foodInputState, setFoodInputState] = useState<FoodInputState>("pristine");
+  const [gramsInput, setGramsInput] = useState(defaultGramsInput);
+  const [gramsInputState, setGramsInputState] = useState<GramsInputState>("pristine");
   const [isLoadingFoods, setIsLoadingFoods] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isComboboxOpen, setIsComboboxOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [selectedImageUrls, setSelectedImageUrls] = useState<Record<string, string | null>>(() =>
-    Object.fromEntries(initialFoods.filter((food) => food.imageUrl).map((food) => [food.id, food.imageUrl])),
-  );
-  const hasRequestedFoodOptionsRef = useRef(initialFoods.length >= foodCount);
   const isMountedRef = useRef(false);
   const loadRequestIdRef = useRef(0);
-  const imageRequestIdRef = useRef(0);
   const wasOpenRef = useRef(false);
 
   useEffect(() => {
@@ -72,23 +69,17 @@ export function LogFoodDialog({
     return () => {
       isMountedRef.current = false;
       loadRequestIdRef.current += 1;
-      imageRequestIdRef.current += 1;
     };
   }, []);
 
   const loadFoodOptions = useCallback(
-    (force = false) => {
-      if (!force && (hasRequestedFoodOptionsRef.current || foods.length >= foodCount)) {
-        return;
-      }
-
+    (query: string) => {
       const requestId = loadRequestIdRef.current + 1;
       loadRequestIdRef.current = requestId;
-      hasRequestedFoodOptionsRef.current = true;
       setIsLoadingFoods(true);
       setLoadError(null);
 
-      void getLogFoodOptionsAction()
+      void getLogFoodOptionsAction(query)
         .then((result) => {
           if (!isMountedRef.current || loadRequestIdRef.current !== requestId) {
             return;
@@ -99,7 +90,9 @@ export function LogFoodDialog({
             return;
           }
 
-          setFoods(result.foods);
+          setFoods((currentFoods) =>
+            preserveSelectedFood(currentFoods, result.foods, foodId),
+          );
         })
         .catch(() => {
           if (isMountedRef.current && loadRequestIdRef.current === requestId) {
@@ -112,31 +105,28 @@ export function LogFoodDialog({
           }
         });
     },
-    [foodCount, foods.length],
+    [foodId],
   );
 
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
       const selectedFood =
-        foods.find((food) => food.id === selectedFoodId) ?? foods[0] ?? null;
+        initialFoods.find((food) => food.id === selectedFoodId) ?? initialFoods[0] ?? null;
 
       setFoodId(selectedFood?.id ?? selectedFoodId ?? "");
       setSearchText(selectedFood?.name ?? "");
-      setGramsInput("100");
+      setFoodInputState("pristine");
+      setGramsInput(defaultGramsInput);
+      setGramsInputState("pristine");
       setIsComboboxOpen(false);
       setActiveIndex(0);
+      setFoods(initialFoods);
+      setIsLoadingFoods(false);
+      setLoadError(null);
     }
 
     wasOpenRef.current = isOpen;
-  }, [foods, isOpen, selectedFoodId]);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-
-    loadFoodOptions();
-  }, [isOpen, loadFoodOptions]);
+  }, [initialFoods, isOpen, selectedFoodId]);
 
   useEffect(() => {
     if (!isOpen || foodId || foods.length === 0) {
@@ -150,28 +140,33 @@ export function LogFoodDialog({
       setFoodId(selectedFood.id);
       if (!searchText) {
         setSearchText(selectedFood.name);
+        setFoodInputState("pristine");
       }
     }
   }, [foodId, foods, isOpen, searchText, selectedFoodId]);
 
   useEffect(() => {
     if (state.status === "success") {
-      router.refresh();
       onOpenChange(false);
     }
-  }, [onOpenChange, router, state.status]);
+  }, [onOpenChange, state.status]);
 
   const selectedFood = useMemo(
     () => foods.find((food) => food.id === foodId) ?? null,
     [foodId, foods],
   );
-  const selectedImageUrl = selectedFood ? selectedImageUrls[selectedFood.id] ?? null : null;
+  const selectedImageUrl = selectedFood?.imageUrl ?? null;
   const normalizedSearchText = normalizeFoodSearch(searchText);
   const selectedFoodMatchesInput =
     Boolean(selectedFood) &&
+    foodInputState !== "edited" &&
     normalizedSearchText.length > 0 &&
     normalizedSearchText === normalizeFoodSearch(selectedFood?.name ?? "");
-  const gramsAreValid = isValidGramsInput(gramsInput);
+  const effectiveGramsInput =
+    gramsInputState === "cleared" && gramsInput.trim().length === 0
+      ? defaultGramsInput
+      : gramsInput;
+  const gramsAreValid = isValidGramsInput(effectiveGramsInput);
   const canSubmit = selectedFoodMatchesInput && gramsAreValid && !isLoadingFoods;
   const rankedResults = useMemo(
     () => getRankedFoodResults(foods, searchText),
@@ -179,7 +174,8 @@ export function LogFoodDialog({
   );
   const visibleResults = rankedResults.slice(0, FOOD_RESULT_LIMIT);
   const activeFood = isComboboxOpen ? visibleResults[activeIndex] ?? null : null;
-  const hasMoreResults = rankedResults.length > visibleResults.length;
+  const hasMoreResults =
+    rankedResults.length >= FOOD_RESULT_LIMIT && normalizedSearchText.length > 0;
   const showEmptyLibrary = foods.length === 0 && !isLoadingFoods && !loadError;
   const showNoMatches =
     foods.length > 0 && !isLoadingFoods && !loadError && isComboboxOpen && visibleResults.length === 0;
@@ -194,33 +190,16 @@ export function LogFoodDialog({
   }, [visibleResults.length]);
 
   useEffect(() => {
-    if (!selectedFood || selectedFood.id in selectedImageUrls) {
+    if (!isOpen || !isComboboxOpen) {
       return;
     }
 
-    const requestId = imageRequestIdRef.current + 1;
-    imageRequestIdRef.current = requestId;
+    const timeoutId = globalThis.setTimeout(() => {
+      loadFoodOptions(searchText);
+    }, SEARCH_DEBOUNCE_MS);
 
-    void getLogFoodImageUrlAction(selectedFood.id)
-      .then((imageUrl) => {
-        if (!isMountedRef.current || imageRequestIdRef.current !== requestId) {
-          return;
-        }
-
-        setSelectedImageUrls((currentUrls) => ({
-          ...currentUrls,
-          [selectedFood.id]: imageUrl,
-        }));
-      })
-      .catch(() => {
-        if (isMountedRef.current && imageRequestIdRef.current === requestId) {
-          setSelectedImageUrls((currentUrls) => ({
-            ...currentUrls,
-            [selectedFood.id]: null,
-          }));
-        }
-      });
-  }, [selectedFood, selectedImageUrls]);
+    return () => globalThis.clearTimeout(timeoutId);
+  }, [isComboboxOpen, isOpen, loadFoodOptions, searchText]);
 
   function optionId(food: TodayFoodOption) {
     return `${listboxId}-${food.id}`;
@@ -229,8 +208,52 @@ export function LogFoodDialog({
   function selectFood(food: TodayFoodOption) {
     setFoodId(food.id);
     setSearchText(food.name);
+    setFoodInputState("selected");
     setIsComboboxOpen(false);
     setActiveIndex(0);
+  }
+
+  function handleSearchFocus() {
+    if (foodInputState === "pristine" && selectedFood) {
+      setSearchText("");
+      setFoodInputState("cleared");
+      setActiveIndex(0);
+    }
+
+    setIsComboboxOpen(true);
+  }
+
+  function handleSearchBlur(event: FocusEvent<HTMLInputElement>) {
+    const nextFocusedElement = event.relatedTarget;
+    if (
+      nextFocusedElement instanceof Node &&
+      event.currentTarget.parentElement?.contains(nextFocusedElement)
+    ) {
+      return;
+    }
+
+    if (searchText.trim().length === 0 && selectedFood) {
+      setSearchText(selectedFood.name);
+      setFoodInputState("pristine");
+    }
+
+    setIsComboboxOpen(false);
+  }
+
+  function handleGramsFocus() {
+    if (gramsInputState !== "pristine") {
+      return;
+    }
+
+    setGramsInput("");
+    setGramsInputState("cleared");
+  }
+
+  function handleGramsBlur() {
+    if (gramsInputState === "cleared" && gramsInput.trim().length === 0) {
+      setGramsInput(defaultGramsInput);
+      setGramsInputState("pristine");
+    }
   }
 
   function handleSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -291,7 +314,7 @@ export function LogFoodDialog({
     <div
       aria-labelledby="log-food-dialog-title"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-foreground/20 px-4 py-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-foreground/20 px-4 py-4 sm:backdrop-blur-sm"
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           onOpenChange(false);
@@ -338,7 +361,7 @@ export function LogFoodDialog({
                 <span>{loadError}</span>
                 <button
                   className="inline-flex min-h-10 items-center justify-center rounded-md border border-coral/30 px-3 py-1.5 font-semibold text-coral transition hover:bg-coral/10"
-                  onClick={() => loadFoodOptions(true)}
+                  onClick={() => loadFoodOptions(searchText)}
                   type="button"
                 >
                   Retry
@@ -363,15 +386,22 @@ export function LogFoodDialog({
                   aria-expanded={isComboboxOpen}
                   aria-invalid={Boolean(state.fieldErrors.foodId)}
                   aria-label="Search saved foods"
-                  className="min-h-12 w-full rounded-md border border-[#DDE4E0] bg-[#F7F8F6] px-3 outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-4 focus:ring-primary/15"
+                  className={[
+                    "min-h-12 w-full rounded-md border border-[#DDE4E0] bg-[#F7F8F6] px-3 outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-4 focus:ring-primary/15",
+                    foodInputState === "pristine"
+                      ? "font-normal text-muted-foreground"
+                      : "font-medium text-foreground",
+                  ].join(" ")}
                   disabled={isLoadingFoods && foods.length === 0}
                   id={comboboxId}
                   onChange={(event) => {
                     setSearchText(event.currentTarget.value);
+                    setFoodInputState("edited");
                     setIsComboboxOpen(true);
                     setActiveIndex(0);
                   }}
-                  onFocus={() => setIsComboboxOpen(true)}
+                  onBlur={handleSearchBlur}
+                  onFocus={handleSearchFocus}
                   onKeyDown={handleSearchKeyDown}
                   placeholder="Search saved foods..."
                   role="combobox"
@@ -473,12 +503,22 @@ export function LogFoodDialog({
             <label className="grid gap-2">
               <span className="text-sm font-semibold text-foreground">Consumed grams</span>
               <span className="flex min-h-12 items-center rounded-md border border-[#DDE4E0] bg-[#F7F8F6] px-3 transition focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/15">
+                <input name="grams" type="hidden" value={effectiveGramsInput} />
                 <input
                   aria-invalid={Boolean(state.fieldErrors.grams)}
-                  className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+                  className={[
+                    "min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground",
+                    gramsInputState === "pristine"
+                      ? "font-normal text-muted-foreground"
+                      : "font-medium text-foreground",
+                  ].join(" ")}
                   inputMode="decimal"
-                  name="grams"
-                  onChange={(event) => setGramsInput(event.currentTarget.value)}
+                  onBlur={handleGramsBlur}
+                  onChange={(event) => {
+                    setGramsInput(event.currentTarget.value);
+                    setGramsInputState("edited");
+                  }}
+                  onFocus={handleGramsFocus}
                   placeholder="100"
                   type="text"
                   value={gramsInput}
@@ -550,6 +590,29 @@ function getRankedFoodResults(foods: TodayFoodOption[], searchText: string) {
     })
     .filter((food): food is TodayFoodOption & { rank: number; originalIndex: number } => food !== null)
     .sort((left, right) => left.rank - right.rank || left.originalIndex - right.originalIndex);
+}
+
+function preserveSelectedFood(
+  currentFoods: TodayFoodOption[],
+  nextFoods: TodayFoodOption[],
+  selectedFoodId: string,
+) {
+  const currentFoodById = new Map(currentFoods.map((food) => [food.id, food]));
+  const mergedFoods = nextFoods.map((food) => {
+    const currentFood = currentFoodById.get(food.id);
+
+    return currentFood?.imageUrl && !food.imageUrl
+      ? { ...food, imageUrl: currentFood.imageUrl }
+      : food;
+  });
+
+  if (!selectedFoodId || mergedFoods.some((food) => food.id === selectedFoodId)) {
+    return mergedFoods;
+  }
+
+  const selectedFood = currentFoodById.get(selectedFoodId);
+
+  return selectedFood ? [selectedFood, ...mergedFoods] : mergedFoods;
 }
 
 function getSearchRank(name: string, query: string) {

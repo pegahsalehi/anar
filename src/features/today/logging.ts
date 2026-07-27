@@ -5,6 +5,7 @@ type FoodSnapshotSource = Pick<
   | "id"
   | "name"
   | "image_path"
+  | "thumbnail_path"
   | "calories_per_100g"
   | "protein_per_100g"
   | "carbohydrates_per_100g"
@@ -36,6 +37,7 @@ export function buildFoodLogInsertPayload({
     local_log_date: localLogDate,
     food_name_snapshot: food.name,
     image_path_snapshot: food.image_path,
+    thumbnail_path_snapshot: food.thumbnail_path,
     calories_per_100g_snapshot: food.calories_per_100g,
     protein_per_100g_snapshot: food.protein_per_100g,
     carbohydrates_per_100g_snapshot: food.carbohydrates_per_100g,

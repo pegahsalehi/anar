@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import Link from "next/link";
 import type {
   WeeklyProgressData,
@@ -19,7 +19,6 @@ import { cn } from "@/lib/utils";
 
 type WeeklyProgressChartProps = {
   data: WeeklyProgressData;
-  onDateSelect?: (date: string) => void;
 };
 
 type MetricConfig = {
@@ -88,9 +87,14 @@ const metrics: WeeklyProgressMetric[] = [
   "fat",
 ];
 
-export function WeeklyProgressChart({ data, onDateSelect }: WeeklyProgressChartProps) {
+export function WeeklyProgressChart({ data }: WeeklyProgressChartProps) {
   const [selectedMetric, setSelectedMetric] = useState<WeeklyProgressMetric>("calories");
+  const [selectedDayDate, setSelectedDayDate] = useState<string | null>(null);
   const metric = metricConfigs[selectedMetric];
+  const selectedDay = useMemo(
+    () => data.days.find((day) => day.date === selectedDayDate) ?? null,
+    [data.days, selectedDayDate],
+  );
   const chartMax = useMemo(() => {
     const largestValue = Math.max(
       ...data.days.flatMap((day) => {
@@ -103,6 +107,18 @@ export function WeeklyProgressChart({ data, onDateSelect }: WeeklyProgressChartP
     return largestValue * 1.12;
   }, [data.days, selectedMetric]);
   const chartTitleId = `weekly-progress-${selectedMetric}`;
+  const detailsPanelId = `weekly-progress-${selectedMetric}-mobile-details`;
+
+  function toggleSelectedDay(date: string) {
+    setSelectedDayDate((currentDate) => (currentDate === date ? null : date));
+  }
+
+  function handleChartKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key === "Escape" && selectedDayDate) {
+      event.stopPropagation();
+      setSelectedDayDate(null);
+    }
+  }
 
   return (
     <section className="min-w-0 rounded-md border border-border bg-card p-5 shadow-sm">
@@ -189,6 +205,32 @@ export function WeeklyProgressChart({ data, onDateSelect }: WeeklyProgressChartP
             Target line uses saved daily target
           </span>
         </div>
+        {selectedDay ? (
+          <div
+            aria-label="Selected chart day details"
+            aria-live="polite"
+            className="mb-4 min-w-0 rounded-md border border-border bg-surface-soft p-3 text-sm text-foreground sm:hidden"
+            data-testid="weekly-progress-mobile-details"
+            id={detailsPanelId}
+            role="region"
+          >
+            <div className="flex min-w-0 items-start justify-between gap-3">
+              <ChartDayDetails
+                day={selectedDay}
+                metric={metric}
+                value={selectedDay.values[selectedMetric]}
+              />
+              <button
+                aria-label="Close chart details"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => setSelectedDayDate(null)}
+                type="button"
+              >
+                <X aria-hidden="true" className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        ) : null}
         <div className="grid min-w-0 grid-cols-7 gap-1.5 sm:gap-3">
           {data.days.map((day, index) => {
             const value = day.values[selectedMetric];
@@ -196,17 +238,24 @@ export function WeeklyProgressChart({ data, onDateSelect }: WeeklyProgressChartP
             const targetPosition = getRatioPercent(value.target, chartMax);
             const targetStatusLabel = formatTargetStatus(value.targetStatus);
             const tooltip = buildTooltip(day.date, metric, value);
+            const isSelected = selectedDayDate === day.date;
 
             return (
               <button
+                aria-controls={isSelected ? detailsPanelId : undefined}
+                aria-expanded={isSelected}
                 aria-label={`${day.label}, ${day.date}. ${tooltip}. ${targetStatusLabel}`}
                 className={cn(
                   "group relative flex min-w-0 flex-col items-center gap-2 rounded-sm p-1.5 outline-none transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+                  isSelected
+                    ? "ring-2 ring-ring ring-offset-2 ring-offset-card sm:ring-0 sm:ring-offset-0"
+                    : null,
                 )}
+                data-testid="weekly-progress-day-button"
                 key={day.date}
-                onClick={() => onDateSelect?.(day.date)}
+                onClick={() => toggleSelectedDay(day.date)}
+                onKeyDown={handleChartKeyDown}
                 style={day.isToday ? { backgroundColor: metric.haloColor } : undefined}
-                title={tooltip}
                 type="button"
               >
                 <span
@@ -221,15 +270,12 @@ export function WeeklyProgressChart({ data, onDateSelect }: WeeklyProgressChartP
                   data-testid="weekly-progress-tooltip"
                   style={{ borderColor: metric.color }}
                 >
-                  <strong className="block font-semibold">{day.date}</strong>
-                  <span className="block">Consumed: {formatMetricValue(value.consumed, metric)}</span>
-                  <span className="block">Target: {formatMetricValue(value.target, metric)}</span>
-                  <span className="block">Status: {targetStatusLabel}</span>
-                  <span className="block">
-                    Complete: {formatPercent(value.completionRatio)}
-                  </span>
+                  <ChartDayDetails day={day} metric={metric} value={value} />
                 </span>
-                <span className="relative flex h-44 w-full items-end rounded-sm border border-border bg-background p-1.5 sm:h-56">
+                <span
+                  className="relative flex h-44 w-full items-end rounded-sm border border-border bg-background p-1.5 sm:h-56"
+                  data-testid="weekly-progress-bar-track"
+                >
                   <span
                     aria-hidden="true"
                     className="absolute left-1.5 right-1.5 z-10 h-0.5 rounded-full"
@@ -249,17 +295,6 @@ export function WeeklyProgressChart({ data, onDateSelect }: WeeklyProgressChartP
                     }}
                   />
                 </span>
-                <span className="max-w-full truncate text-xs font-semibold text-foreground">
-                  {formatMetricValue(value.consumed, metric)}
-                </span>
-                <span
-                  className={cn(
-                    "max-w-full truncate rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-4",
-                    getTargetStatusClassName(value.targetStatus),
-                  )}
-                >
-                  {targetStatusLabel}
-                </span>
                 <span
                   className={cn(
                     "flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold sm:h-9 sm:w-9",
@@ -275,6 +310,7 @@ export function WeeklyProgressChart({ data, onDateSelect }: WeeklyProgressChartP
                         }
                       : undefined
                   }
+                  data-testid="weekly-progress-day-circle"
                 >
                   <span className="sm:hidden">{day.shortLabel}</span>
                   <span className="hidden sm:inline">{day.label}</span>
@@ -285,6 +321,41 @@ export function WeeklyProgressChart({ data, onDateSelect }: WeeklyProgressChartP
         </div>
       </div>
     </section>
+  );
+}
+
+function ChartDayDetails({
+  day,
+  metric,
+  value,
+}: {
+  day: WeeklyProgressData["days"][number];
+  metric: MetricConfig;
+  value: WeeklyProgressMetricValue;
+}) {
+  return (
+    <dl className="min-w-0 space-y-1">
+      <div>
+        <dt className="sr-only">Date</dt>
+        <dd className="font-semibold">{formatDetailsDate(day.date)}</dd>
+      </div>
+      <div className="flex min-w-0 flex-wrap gap-x-1">
+        <dt className="font-medium text-muted-foreground">Consumed:</dt>
+        <dd>{formatMetricValue(value.consumed, metric)}</dd>
+      </div>
+      <div className="flex min-w-0 flex-wrap gap-x-1">
+        <dt className="font-medium text-muted-foreground">Target:</dt>
+        <dd>{formatMetricValue(value.target, metric)}</dd>
+      </div>
+      <div className="flex min-w-0 flex-wrap gap-x-1">
+        <dt className="font-medium text-muted-foreground">Status:</dt>
+        <dd>{formatTargetStatus(value.targetStatus)}</dd>
+      </div>
+      <div className="flex min-w-0 flex-wrap gap-x-1">
+        <dt className="font-medium text-muted-foreground">Complete:</dt>
+        <dd>{formatPercent(value.completionRatio)}</dd>
+      </div>
+    </dl>
   );
 }
 
@@ -348,16 +419,20 @@ function formatTargetStatus(status: WeeklyProgressTargetStatus) {
   return "Target reached";
 }
 
-function getTargetStatusClassName(status: WeeklyProgressTargetStatus) {
-  if (status === "reached") {
-    return "border border-primary/25 bg-primary/10 text-foreground";
+function formatDetailsDate(value: string) {
+  const date = new Date(`${value}T00:00:00.000Z`);
+
+  if (Number.isNaN(date.getTime())) {
+    return value;
   }
 
-  if (status === "above") {
-    return "border border-soft-border bg-surface-soft text-foreground";
-  }
-
-  return "border border-soft-border bg-surface-muted text-muted-foreground";
+  return new Intl.DateTimeFormat("en-US", {
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+    weekday: "long",
+    year: "numeric",
+  }).format(date);
 }
 
 function formatWeekRange(weekStart: string, weekEnd: string) {

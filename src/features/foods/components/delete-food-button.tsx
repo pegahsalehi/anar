@@ -38,7 +38,7 @@ export function DeleteFoodButton({ foodId, foodName }: DeleteFoodButtonProps) {
         <div
           aria-modal="true"
           aria-labelledby="delete-food-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/20 px-4 backdrop-blur-sm"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/20 px-4 sm:backdrop-blur-sm"
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               setIsOpen(false);

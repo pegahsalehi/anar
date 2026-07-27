@@ -91,6 +91,7 @@ function food(overrides: Partial<FoodListItem> = {}): FoodListItem {
     user_id: "user-1",
     name: "Feta cheese Coop",
     image_path: null,
+    thumbnail_path: null,
     imageUrl: null,
     calories_per_100g: 260,
     protein_per_100g: 14,
