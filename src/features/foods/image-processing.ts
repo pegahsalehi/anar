@@ -1,8 +1,13 @@
 import {
   allowedFoodImageTypes,
+  detectFoodImageFormat,
   maxFoodImageSizeBytes,
   maxFoodThumbnailSizeBytes,
+  type DetectedFoodImageFormat,
 } from "@/lib/storage/food-images";
+
+export { detectFoodImageFormat } from "@/lib/storage/food-images";
+export type { DetectedFoodImageFormat } from "@/lib/storage/food-images";
 
 export const maxFoodImageDimension = 1600;
 export const foodThumbnailDimension = 256;
@@ -11,6 +16,10 @@ export const acceptedFoodImageInputTypes = [
   "image/png",
   "image/webp",
   "image/avif",
+  "image/heic",
+  "image/heif",
+  ".heic",
+  ".heif",
 ] as const;
 
 const qualitySteps = [0.86, 0.78, 0.7, 0.62, 0.54, 0.46, 0.38, 0.3];
@@ -38,14 +47,33 @@ const decodeImageMessage = "This image could not be decoded. Please choose anoth
 const avifDecodeMessage =
   "This AVIF image cannot be processed by this browser. Please save it as JPEG, PNG, or WebP and try again.";
 const heicUnsupportedMessage =
-  "HEIC images are not supported yet. Please convert this image to JPEG, PNG, or WebP and try again.";
+  "This HEIC/HEIF image cannot be processed by this browser. If possible, choose a JPEG version or convert it to JPEG, PNG, or WebP and try again.";
 const canvasUnavailableMessage = "Image processing is not available in this browser.";
 
 type PreparedFoodImageResult =
-  | { ok: true; file: File; thumbnailFile: File; wasCompressed: boolean }
+  | {
+      ok: true;
+      original: File;
+      thumbnail: File;
+      wasCompressed: boolean;
+      metrics: {
+        originalBytes: number;
+        thumbnailBytes: number;
+        sourceWidth: number;
+        sourceHeight: number;
+        outputWidth: number;
+        outputHeight: number;
+        encodeAttempts: number;
+      };
+    }
   | { ok: false; error: string };
 
-export type DetectedFoodImageFormat = "jpeg" | "png" | "webp" | "avif" | "heic" | "unknown";
+export type FoodImagePreparationStage = "reading" | "decoding" | "resizing" | "thumbnail";
+
+type PrepareFoodImageOptions = {
+  signal?: AbortSignal;
+  onStageChange?: (stage: FoodImagePreparationStage) => void;
+};
 
 export type FoodImageFileInspection = {
   declaredType: string;
@@ -68,37 +96,55 @@ type DecodedImage = {
   close: () => void;
 };
 
-export async function prepareFoodImageForUpload(file: File): Promise<PreparedFoodImageResult> {
+export async function prepareFoodImageForUpload(
+  file: File,
+  options: PrepareFoodImageOptions = {},
+): Promise<PreparedFoodImageResult> {
   if (file.size === 0) {
     return { ok: false, error: invalidImageMessage };
   }
 
+  reportStage(options, "reading");
+  throwIfAborted(options.signal);
+
   const inspection = await inspectFoodImageFile(file);
 
-  if (inspection.detectedFormat === "heic") {
-    return { ok: false, error: heicUnsupportedMessage };
-  }
+  throwIfAborted(options.signal);
 
   if (inspection.detectedFormat === "unknown") {
     return { ok: false, error: imageLooksLikeUserSelectedImage(file) ? invalidImageMessage : unsupportedFormatMessage };
   }
 
-  if (!inspection.normalizedType && inspection.detectedFormat !== "avif") {
+  if (
+    !inspection.normalizedType &&
+    inspection.detectedFormat !== "avif" &&
+    inspection.detectedFormat !== "heic"
+  ) {
     return { ok: false, error: unsupportedFormatMessage };
   }
 
   let image: DecodedImage;
 
   try {
-    image = await decodeImage(file);
+    reportStage(options, "decoding");
+    image = await decodeImage(file, options.signal);
   } catch {
     return {
       ok: false,
-      error: inspection.detectedFormat === "avif" ? avifDecodeMessage : decodeImageMessage,
+      error:
+        inspection.detectedFormat === "avif"
+          ? avifDecodeMessage
+          : inspection.detectedFormat === "heic"
+            ? heicUnsupportedMessage
+            : decodeImageMessage,
     };
   }
 
+  let preparedCanvas: HTMLCanvasElement | null = null;
+
   try {
+    throwIfAborted(options.signal);
+
     if (image.width <= 0 || image.height <= 0) {
       return { ok: false, error: invalidImageMessage };
     }
@@ -112,6 +158,7 @@ export async function prepareFoodImageForUpload(file: File): Promise<PreparedFoo
     const thumbnailOutputType = (await canEncodeWebP()) ? "image/webp" : "image/jpeg";
     let preparedFile: File | null = null;
     let wasCompressed = false;
+    let encodeAttempts = 0;
 
     if (
       inspection.uploadNative &&
@@ -133,29 +180,45 @@ export async function prepareFoodImageForUpload(file: File): Promise<PreparedFoo
     } else {
       const extension = extensionByUploadType[thumbnailOutputType];
 
+      reportStage(options, "resizing");
+
       for (const scale of scaleSteps) {
+        throwIfAborted(options.signal);
+
         const dimensions = {
           width: Math.max(1, Math.round(baseDimensions.width * scale)),
           height: Math.max(1, Math.round(baseDimensions.height * scale)),
         };
         const canvas = drawImageToCanvas(image.source, dimensions, thumbnailOutputType);
+        let keepCanvasForThumbnail = false;
 
-        for (const quality of qualitySteps) {
-          const blob = await canvasToBlob(canvas, thumbnailOutputType, quality);
+        try {
+          for (const quality of qualitySteps) {
+            throwIfAborted(options.signal);
+            encodeAttempts += 1;
 
-          if (!blob) {
-            continue;
+            const blob = await canvasToBlob(canvas, thumbnailOutputType, quality, options.signal);
+
+            if (!blob) {
+              continue;
+            }
+
+            const compressedFile = new File([blob], buildCompressedFoodImageName(file.name, extension), {
+              type: blob.type || thumbnailOutputType,
+              lastModified: Date.now(),
+            });
+
+            if (compressedFile.size <= maxFoodImageSizeBytes) {
+              preparedFile = compressedFile;
+              preparedCanvas = canvas;
+              keepCanvasForThumbnail = true;
+              wasCompressed = true;
+              break;
+            }
           }
-
-          const compressedFile = new File([blob], buildCompressedFoodImageName(file.name, extension), {
-            type: blob.type || thumbnailOutputType,
-            lastModified: Date.now(),
-          });
-
-          if (compressedFile.size <= maxFoodImageSizeBytes) {
-            preparedFile = compressedFile;
-            wasCompressed = true;
-            break;
+        } finally {
+          if (!keepCanvasForThumbnail) {
+            releaseCanvas(canvas);
           }
         }
 
@@ -173,19 +236,39 @@ export async function prepareFoodImageForUpload(file: File): Promise<PreparedFoo
       };
     }
 
+    reportStage(options, "thumbnail");
+
     const thumbnailFile = await createFoodThumbnailFile(
-      image.source,
+      preparedCanvas ?? image.source,
       file.name,
       thumbnailOutputType,
+      options.signal,
     );
 
-    return { ok: true, file: preparedFile, thumbnailFile, wasCompressed };
+    const outputDimensions = getCanvasSourceDimensions(preparedCanvas ?? image.source);
+
+    return {
+      ok: true,
+      original: preparedFile,
+      thumbnail: thumbnailFile,
+      wasCompressed,
+      metrics: {
+        originalBytes: preparedFile.size,
+        thumbnailBytes: thumbnailFile.size,
+        sourceWidth: image.width,
+        sourceHeight: image.height,
+        outputWidth: outputDimensions.width,
+        outputHeight: outputDimensions.height,
+        encodeAttempts,
+      },
+    };
   } catch (error) {
     return {
       ok: false,
       error: error instanceof Error ? error.message : canvasUnavailableMessage,
     };
   } finally {
+    releaseCanvas(preparedCanvas);
     image.close();
   }
 }
@@ -204,51 +287,10 @@ export async function inspectFoodImageFile(file: File): Promise<FoodImageFileIns
     normalizedType,
     requiresTranscoding:
       detectedFormat === "avif" ||
+      detectedFormat === "heic" ||
       (Boolean(normalizedType) && file.type !== normalizedType),
     uploadNative: Boolean(normalizedType),
   };
-}
-
-export function detectFoodImageFormat(bytes: Uint8Array): DetectedFoodImageFormat {
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return "jpeg";
-  }
-
-  if (
-    bytes.length >= 8 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47 &&
-    bytes[4] === 0x0d &&
-    bytes[5] === 0x0a &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0x0a
-  ) {
-    return "png";
-  }
-
-  if (bytes.length >= 12 && readAscii(bytes, 0, 4) === "RIFF" && readAscii(bytes, 8, 12) === "WEBP") {
-    return "webp";
-  }
-
-  if (bytes.length >= 12 && readAscii(bytes, 4, 8) === "ftyp") {
-    const brands = readIsoBaseMediaBrands(bytes);
-
-    if (brands.some((brand) => brand === "avif" || brand === "avis")) {
-      return "avif";
-    }
-
-    if (
-      brands.some((brand) =>
-        ["heic", "heix", "hevc", "hevx", "heif", "heis", "heim", "hevm", "mif1", "msf1"].includes(brand),
-      )
-    ) {
-      return "heic";
-    }
-  }
-
-  return "unknown";
 }
 
 export function getScaledImageDimensions(width: number, height: number, maxDimension: number) {
@@ -322,6 +364,7 @@ async function createFoodThumbnailFile(
   image: CanvasImageSource,
   name: string,
   outputType: "image/jpeg" | "image/webp",
+  signal?: AbortSignal,
 ) {
   const extension = extensionByUploadType[outputType];
   const baseDimensions = getCanvasSourceDimensions(image);
@@ -332,31 +375,39 @@ async function createFoodThumbnailFile(
   );
 
   for (const scale of thumbnailScaleSteps) {
+    throwIfAborted(signal);
+
     const dimensions = {
       width: Math.max(1, Math.round(thumbnailDimensions.width * scale)),
       height: Math.max(1, Math.round(thumbnailDimensions.height * scale)),
     };
     const canvas = drawImageToCanvas(image, dimensions, outputType);
 
-    for (const quality of thumbnailQualitySteps) {
-      const blob = await canvasToBlob(canvas, outputType, quality);
+    try {
+      for (const quality of thumbnailQualitySteps) {
+        throwIfAborted(signal);
 
-      if (!blob) {
-        continue;
+        const blob = await canvasToBlob(canvas, outputType, quality, signal);
+
+        if (!blob) {
+          continue;
+        }
+
+        const thumbnailFile = new File(
+          [blob],
+          buildFoodThumbnailImageName(name, extension),
+          {
+            type: blob.type || outputType,
+            lastModified: Date.now(),
+          },
+        );
+
+        if (thumbnailFile.size <= maxFoodThumbnailSizeBytes) {
+          return thumbnailFile;
+        }
       }
-
-      const thumbnailFile = new File(
-        [blob],
-        buildFoodThumbnailImageName(name, extension),
-        {
-          type: blob.type || outputType,
-          lastModified: Date.now(),
-        },
-      );
-
-      if (thumbnailFile.size <= maxFoodThumbnailSizeBytes) {
-        return thumbnailFile;
-      }
+    } finally {
+      releaseCanvas(canvas);
     }
   }
 
@@ -374,40 +425,95 @@ function getCanvasSourceDimensions(image: CanvasImageSource) {
   return { width: 1, height: 1 };
 }
 
-async function decodeImage(file: File): Promise<DecodedImage> {
+async function decodeImage(file: File, signal?: AbortSignal): Promise<DecodedImage> {
   if (typeof createImageBitmap === "function") {
-    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    try {
+      return await createDecodedBitmap(file, signal, { imageOrientation: "from-image" });
+    } catch {
+      throwIfAborted(signal);
+    }
 
-    return {
-      width: bitmap.width,
-      height: bitmap.height,
-      source: bitmap,
-      close: () => bitmap.close(),
-    };
+    try {
+      return await createDecodedBitmap(file, signal);
+    } catch {
+      throwIfAborted(signal);
+    }
   }
 
-  return loadImage(file);
+  return loadImage(file, signal);
 }
 
-function loadImage(file: File): Promise<DecodedImage> {
+async function createDecodedBitmap(
+  file: File,
+  signal?: AbortSignal,
+  options?: ImageBitmapOptions,
+): Promise<DecodedImage> {
+  throwIfAborted(signal);
+
+  const bitmap = options ? await createImageBitmap(file, options) : await createImageBitmap(file);
+
+  if (signal?.aborted) {
+    bitmap.close();
+    throw new Error("Image preparation was cancelled.");
+  }
+
+  return {
+    width: bitmap.width,
+    height: bitmap.height,
+    source: bitmap,
+    close: () => bitmap.close(),
+  };
+}
+
+function loadImage(file: File, signal?: AbortSignal): Promise<DecodedImage> {
   const objectUrl = URL.createObjectURL(file);
 
   return new Promise<DecodedImage>((resolve, reject) => {
     const image = new Image();
+    let isSettled = false;
+
+    const cleanup = () => {
+      image.onload = null;
+      image.onerror = null;
+      signal?.removeEventListener("abort", handleAbort);
+      URL.revokeObjectURL(objectUrl);
+    };
+
+    const settle = (callback: () => void) => {
+      if (isSettled) {
+        return;
+      }
+
+      isSettled = true;
+      cleanup();
+      callback();
+    };
+
+    const handleAbort = () => {
+      settle(() => reject(new Error("Image preparation was cancelled.")));
+    };
+
+    if (signal?.aborted) {
+      handleAbort();
+      return;
+    }
+
+    signal?.addEventListener("abort", handleAbort, { once: true });
 
     image.onload = () => {
-      URL.revokeObjectURL(objectUrl);
-      resolve({
+      const decodedImage = {
         width: image.naturalWidth,
         height: image.naturalHeight,
         source: image,
         close: () => {},
-      });
+      };
+
+      settle(() => resolve(decodedImage));
     };
     image.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      reject(new Error(decodeImageMessage));
+      settle(() => reject(new Error(decodeImageMessage)));
     };
+    image.decoding = "async";
     image.src = objectUrl;
   });
 }
@@ -417,33 +523,59 @@ async function canEncodeWebP() {
   canvas.width = 1;
   canvas.height = 1;
 
-  const blob = await canvasToBlob(canvas, "image/webp", 0.8);
-  return blob?.type === "image/webp";
+  try {
+    const blob = await canvasToBlob(canvas, "image/webp", 0.8);
+    return blob?.type === "image/webp";
+  } finally {
+    releaseCanvas(canvas);
+  }
 }
 
-function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality: number) {
-  return new Promise<Blob | null>((resolve) => {
+function canvasToBlob(
+  canvas: HTMLCanvasElement,
+  type: string,
+  quality: number,
+  signal?: AbortSignal,
+) {
+  return new Promise<Blob | null>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("Image preparation was cancelled."));
+      return;
+    }
+
     if (!canvas.toBlob) {
       resolve(null);
       return;
     }
 
-    canvas.toBlob(resolve, type, quality);
+    canvas.toBlob((blob) => {
+      if (signal?.aborted) {
+        reject(new Error("Image preparation was cancelled."));
+        return;
+      }
+
+      resolve(blob);
+    }, type, quality);
   });
 }
 
-function readAscii(bytes: Uint8Array, start: number, end: number) {
-  return String.fromCharCode(...bytes.slice(start, end));
-}
-
-function readIsoBaseMediaBrands(bytes: Uint8Array) {
-  const brands = [readAscii(bytes, 8, 12)];
-
-  for (let index = 16; index + 4 <= bytes.length; index += 4) {
-    brands.push(readAscii(bytes, index, index + 4));
+function releaseCanvas(canvas: HTMLCanvasElement | null) {
+  if (!canvas) {
+    return;
   }
 
-  return brands;
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+function reportStage(options: PrepareFoodImageOptions, stage: FoodImagePreparationStage) {
+  options.onStageChange?.(stage);
+}
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) {
+    throw new Error("Image preparation was cancelled.");
+  }
 }
 
 function getFileExtension(name: string) {

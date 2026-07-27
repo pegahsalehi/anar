@@ -6,8 +6,10 @@ import {
   foodImagesBucket,
   getFoodDisplayImagePath,
   maxFoodImageSizeBytes,
+  maxFoodThumbnailSizeBytes,
   removeFoodImage,
   removeFoodImageVariants,
+  validatePreparedFoodImageSignature,
   validateFoodImage,
   type FoodImageFile,
 } from "@/lib/storage/food-images";
@@ -66,6 +68,35 @@ describe("food image storage helpers", () => {
       ok: false,
       error: "Images must be 1 MB or smaller.",
     });
+  });
+
+  it("validates prepared image bytes against the declared upload type", async () => {
+    await expect(
+      validatePreparedFoodImageSignature(
+        createImageFile({
+          content: bytes(0xff, 0xd8, 0xff, 0xe0),
+          name: "food.jpg",
+          type: "image/jpeg",
+        }),
+        "bad image",
+      ),
+    ).resolves.toEqual({ ok: true, detectedType: "image/jpeg" });
+
+    await expect(
+      validatePreparedFoodImageSignature(
+        createImageFile({
+          content: bytes(0xff, 0xd8, 0xff, 0xe0),
+          name: "food.webp",
+          type: "image/webp",
+        }),
+        "bad image",
+      ),
+    ).resolves.toEqual({ ok: false, error: "bad image" });
+  });
+
+  it("keeps prepared original and thumbnail limits bounded for Server Actions", () => {
+    expect(maxFoodImageSizeBytes).toBe(1024 * 1024);
+    expect(maxFoodThumbnailSizeBytes).toBe(256 * 1024);
   });
 
   it("does not pass the public fallback image to signed URL creation", async () => {
@@ -129,15 +160,30 @@ function createImageFile({
   name,
   type,
   size = 1024,
+  content,
 }: {
   name: string;
   type: string;
   size?: number;
+  content?: Uint8Array;
 }) {
+  const data = content ?? new Uint8Array(size);
+  const buffer = data.buffer.slice(
+    data.byteOffset,
+    data.byteOffset + data.byteLength,
+  ) as ArrayBuffer;
+
   return {
     name,
     type,
     size,
-    arrayBuffer: async () => new ArrayBuffer(size),
+    arrayBuffer: async () => buffer,
+    slice: (start = 0, end = data.byteLength) => ({
+      arrayBuffer: async () => buffer.slice(start, end),
+    }),
   } as unknown as FoodImageFile;
+}
+
+function bytes(...values: number[]) {
+  return new Uint8Array(values);
 }

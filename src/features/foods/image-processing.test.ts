@@ -47,7 +47,7 @@ describe("food image processing helpers", () => {
     });
   });
 
-  it("marks AVIF for transcoding and HEIC as unsupported input", async () => {
+  it("marks AVIF and HEIC for native decode and transcoding", async () => {
     await expect(
       inspectFoodImageFile(fileFromBytes("download.jpg", "image/jpeg", isoBaseMediaBytes("avif"))),
     ).resolves.toMatchObject({
@@ -58,10 +58,12 @@ describe("food image processing helpers", () => {
     });
 
     await expect(
-      prepareFoodImageForUpload(fileFromBytes("photo.heic", "application/octet-stream", isoBaseMediaBytes("heic"))),
-    ).resolves.toEqual({
-      ok: false,
-      error: "HEIC images are not supported yet. Please convert this image to JPEG, PNG, or WebP and try again.",
+      inspectFoodImageFile(fileFromBytes("photo.heic", "application/octet-stream", isoBaseMediaBytes("heic"))),
+    ).resolves.toMatchObject({
+      detectedFormat: "heic",
+      normalizedType: null,
+      requiresTranscoding: true,
+      uploadNative: false,
     });
   });
 
@@ -84,10 +86,10 @@ describe("food image processing helpers", () => {
 
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.file.type).toBe("image/jpeg");
-      expect(result.file.name).toBe("camera-download.jpg");
-      expect(result.thumbnailFile.type).toBe("image/webp");
-      expect(result.thumbnailFile.name).toBe("camera-download-thumb.webp");
+      expect(result.original.type).toBe("image/jpeg");
+      expect(result.original.name).toBe("camera-download.jpg");
+      expect(result.thumbnail.type).toBe("image/webp");
+      expect(result.thumbnail.name).toBe("camera-download-thumb.webp");
       expect(result.wasCompressed).toBe(false);
     }
   });
@@ -102,26 +104,168 @@ describe("food image processing helpers", () => {
 
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.file.type).toBe("image/webp");
-      expect(result.file.name).toBe("avocado.webp");
-      expect(result.thumbnailFile.type).toBe("image/webp");
+      expect(result.original.type).toBe("image/webp");
+      expect(result.original.name).toBe("avocado.webp");
+      expect(result.thumbnail.type).toBe("image/webp");
       expect(result.wasCompressed).toBe(true);
+      expect(result.metrics.encodeAttempts).toBe(1);
     }
   });
 
-  it("returns an AVIF-specific error when browser decoding fails", async () => {
+  it("converts browser-decodable HEIC input to WebP output", async () => {
+    mockCreateImageBitmap();
+    mockCanvasEncoding("image/webp", 1200);
+
+    const result = await prepareFoodImageForUpload(
+      fileFromBytes("photo.heic", "image/heic", isoBaseMediaBytes("heic")),
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.original.type).toBe("image/webp");
+      expect(result.original.name).toBe("photo.webp");
+      expect(result.thumbnail.type).toBe("image/webp");
+    }
+  });
+
+  it("returns format-specific errors when native AVIF or HEIC decoding fails", async () => {
     Object.defineProperty(globalThis, "createImageBitmap", {
       configurable: true,
       value: vi.fn().mockRejectedValue(new Error("decode failed")),
     });
-
-    await expect(
-      prepareFoodImageForUpload(fileFromBytes("avocado.avif", "image/avif", isoBaseMediaBytes("avif"))),
-    ).resolves.toEqual({
-      ok: false,
-      error:
-        "This AVIF image cannot be processed by this browser. Please save it as JPEG, PNG, or WebP and try again.",
+    const originalImage = globalThis.Image;
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn(() => "blob:image"),
     });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: vi.fn(),
+    });
+    Object.defineProperty(globalThis, "Image", {
+      configurable: true,
+      value: class {
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+
+        set src(_value: string) {
+          queueMicrotask(() => this.onerror?.());
+        }
+      },
+    });
+
+    try {
+      await expect(
+        prepareFoodImageForUpload(fileFromBytes("avocado.avif", "image/avif", isoBaseMediaBytes("avif"))),
+      ).resolves.toEqual({
+        ok: false,
+        error:
+          "This AVIF image cannot be processed by this browser. Please save it as JPEG, PNG, or WebP and try again.",
+      });
+
+      await expect(
+        prepareFoodImageForUpload(fileFromBytes("photo.heic", "image/heic", isoBaseMediaBytes("heic"))),
+      ).resolves.toEqual({
+        ok: false,
+        error:
+          "This HEIC/HEIF image cannot be processed by this browser. If possible, choose a JPEG version or convert it to JPEG, PNG, or WebP and try again.",
+      });
+    } finally {
+      Object.defineProperty(globalThis, "Image", {
+        configurable: true,
+        value: originalImage,
+      });
+      restoreUrlMethod("createObjectURL", originalCreateObjectURL);
+      restoreUrlMethod("revokeObjectURL", originalRevokeObjectURL);
+    }
+  });
+
+  it("retries createImageBitmap without orientation options before falling back", async () => {
+    const createImageBitmapMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("unsupported option"))
+      .mockResolvedValueOnce(createBitmapMock());
+    Object.defineProperty(globalThis, "createImageBitmap", {
+      configurable: true,
+      value: createImageBitmapMock,
+    });
+    mockCanvasEncoding("image/webp", 1200);
+
+    const result = await prepareFoodImageForUpload(
+      fileFromBytes("camera.jpg", "image/jpeg", bytes(0xff, 0xd8, 0xff, 0xe0)),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(createImageBitmapMock).toHaveBeenCalledTimes(2);
+    expect(createImageBitmapMock.mock.calls[0][1]).toEqual({ imageOrientation: "from-image" });
+    expect(createImageBitmapMock.mock.calls[1][1]).toBeUndefined();
+  });
+
+  it("falls back to HTMLImageElement decoding and revokes object URLs", async () => {
+    Object.defineProperty(globalThis, "createImageBitmap", {
+      configurable: true,
+      value: vi.fn().mockRejectedValue(new Error("bitmap failed")),
+    });
+    const revokeObjectURL = vi.fn();
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn(() => "blob:image"),
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: revokeObjectURL,
+    });
+    const originalImage = globalThis.Image;
+    class TestImage {
+      naturalWidth = 800;
+      naturalHeight = 600;
+      decoding = "auto";
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    Object.defineProperty(globalThis, "Image", {
+      configurable: true,
+      value: TestImage,
+    });
+    mockCanvasEncoding("image/webp", 1200);
+
+    const result = await prepareFoodImageForUpload(
+      fileFromBytes("camera.jpg", "image/jpeg", bytes(0xff, 0xd8, 0xff, 0xe0)),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(URL.createObjectURL).toHaveBeenCalled();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:image");
+
+    Object.defineProperty(globalThis, "Image", {
+      configurable: true,
+      value: originalImage,
+    });
+    restoreUrlMethod("createObjectURL", originalCreateObjectURL);
+    restoreUrlMethod("revokeObjectURL", originalRevokeObjectURL);
+  });
+
+  it("closes successful ImageBitmap resources", async () => {
+    const bitmap = createBitmapMock();
+    Object.defineProperty(globalThis, "createImageBitmap", {
+      configurable: true,
+      value: vi.fn().mockResolvedValue(bitmap),
+    });
+    mockCanvasEncoding("image/webp", 1200);
+
+    await prepareFoodImageForUpload(
+      fileFromBytes("camera.jpg", "image/jpeg", bytes(0xff, 0xd8, 0xff, 0xe0)),
+    );
+
+    expect(bitmap.close).toHaveBeenCalled();
   });
 
   it("scales landscape images into the maximum 1600 px box", () => {
@@ -201,16 +345,18 @@ function fileFromBytes(name: string, type: string, content: Uint8Array) {
 }
 
 function mockCreateImageBitmap() {
-  const close = vi.fn();
-
   Object.defineProperty(globalThis, "createImageBitmap", {
     configurable: true,
-    value: vi.fn().mockResolvedValue({
-      width: 800,
-      height: 600,
-      close,
-    }),
+    value: vi.fn().mockResolvedValue(createBitmapMock()),
   });
+}
+
+function createBitmapMock() {
+  return {
+    width: 800,
+    height: 600,
+    close: vi.fn(),
+  } as unknown as ImageBitmap;
 }
 
 function mockCanvasEncoding(outputType: string, size: number) {
@@ -234,4 +380,18 @@ function mockCanvasEncoding(outputType: string, size: number) {
       }),
     } as unknown as HTMLCanvasElement;
   });
+}
+
+function restoreUrlMethod(
+  method: "createObjectURL" | "revokeObjectURL",
+  original: typeof URL.createObjectURL | typeof URL.revokeObjectURL,
+) {
+  if (original) {
+    Object.defineProperty(URL, method, {
+      configurable: true,
+      value: original,
+    });
+  } else {
+    Reflect.deleteProperty(URL, method);
+  }
 }

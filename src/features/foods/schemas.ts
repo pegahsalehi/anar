@@ -47,7 +47,7 @@ export function validateOptionalFoodImage(value: FormDataEntryValue | null) {
   }
 
   if (value.size > maxFoodImageSizeBytes) {
-    return { ok: false as const, error: "Images must be 1 MB or smaller." };
+    return { ok: false as const, error: "Image request was too large. Please choose a smaller image." };
   }
 
   return { ok: true as const, file: value };

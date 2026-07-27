@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  startTransition,
   useActionState,
   useCallback,
   useEffect,
@@ -11,7 +12,6 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { useFormStatus } from "react-dom";
 import { useForm, type UseFormRegisterReturn } from "react-hook-form";
 import { ImagePlus, Save, X } from "lucide-react";
 import {
@@ -54,8 +54,17 @@ type NutritionFieldName =
 
 type ImageProcessingState =
   | { status: "idle" }
-  | { status: "processing" }
-  | { status: "ready"; fileSize: number; wasCompressed: boolean };
+  | { status: "processing"; stage: ImagePreparationStage }
+  | { status: "ready"; fileSize: number; thumbnailSize: number; wasCompressed: boolean };
+
+type ImagePreparationStage = "reading" | "decoding" | "resizing" | "thumbnail";
+
+type PreparedImageState = {
+  original: File;
+  thumbnail: File;
+  previewUrl: string;
+  wasCompressed: boolean;
+};
 
 type FoodFieldErrorName = keyof FoodMutationState["fieldErrors"];
 
@@ -66,9 +75,11 @@ const neutralTextareaClassName =
   "mt-1.5 min-h-20 w-full resize-y rounded-md border border-[rgb(var(--field-neutral-border))] bg-surface-soft px-3 py-2.5 text-foreground shadow-sm outline-none transition hover:border-[rgb(var(--field-neutral-border-hover))] focus:border-primary focus:ring-4 focus:ring-primary/15 sm:mt-2 sm:min-h-28 sm:py-3";
 
 export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps) {
-  const [state, formAction] = useActionState(action, initialFoodMutationState);
+  const [state, formAction, isActionPending] = useActionState(action, initialFoodMutationState);
+  const [isSubmitLocked, setIsSubmitLocked] = useState(false);
   const [imageAction, setImageAction] = useState<"keep" | "remove" | "replace">("keep");
-  const [previewUrl, setPreviewUrl] = useState<string | null>(imageUrl ?? null);
+  const [existingPreviewUrl, setExistingPreviewUrl] = useState<string | null>(imageUrl ?? null);
+  const [preparedImage, setPreparedImage] = useState<PreparedImageState | null>(null);
   const [clientFieldErrors, setClientFieldErrors] = useState<FoodMutationState["fieldErrors"]>(
     {},
   );
@@ -76,7 +87,7 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
     status: "idle",
   });
   const imageInputRef = useRef<HTMLInputElement | null>(null);
-  const thumbnailInputRef = useRef<HTMLInputElement | null>(null);
+  const preparedPreviewUrlRef = useRef<string | null>(null);
   const { register, resetField, watch } = useForm<RegisteredFoodFormValues>({
     defaultValues: {
       name: food?.name ?? "",
@@ -98,37 +109,37 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
   const selectedFile = selectedFiles?.[0] ?? null;
   const title = useMemo(() => (food ? "Edit food" : "Create food"), [food]);
 
+  const replacePreparedImage = useCallback((nextPreparedImage: PreparedImageState | null) => {
+    if (preparedPreviewUrlRef.current) {
+      URL.revokeObjectURL(preparedPreviewUrlRef.current);
+    }
+
+    preparedPreviewUrlRef.current = nextPreparedImage?.previewUrl ?? null;
+    setPreparedImage(nextPreparedImage);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (preparedPreviewUrlRef.current) {
+        URL.revokeObjectURL(preparedPreviewUrlRef.current);
+        preparedPreviewUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setIsSubmitLocked(false);
+  }, [state]);
+
   const resetImageSelection = useCallback(() => {
     resetField("image");
     if (imageInputRef.current) {
       imageInputRef.current.value = "";
     }
-    if (thumbnailInputRef.current) {
-      thumbnailInputRef.current.value = "";
-    }
-    setPreviewUrl(imageUrl ?? null);
+    replacePreparedImage(null);
+    setExistingPreviewUrl(imageUrl ?? null);
     setImageAction("keep");
-  }, [imageUrl, resetField]);
-
-  const replaceImageInputFile = useCallback((file: File) => {
-    if (!imageInputRef.current || typeof DataTransfer === "undefined") {
-      return;
-    }
-
-    const dataTransfer = new DataTransfer();
-    dataTransfer.items.add(file);
-    imageInputRef.current.files = dataTransfer.files;
-  }, []);
-
-  const replaceThumbnailInputFile = useCallback((file: File) => {
-    if (!thumbnailInputRef.current || typeof DataTransfer === "undefined") {
-      return;
-    }
-
-    const dataTransfer = new DataTransfer();
-    dataTransfer.items.add(file);
-    thumbnailInputRef.current.files = dataTransfer.files;
-  }, []);
+  }, [imageUrl, replacePreparedImage, resetField]);
 
   useEffect(() => {
     if (!selectedFile) {
@@ -136,14 +147,21 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
     }
 
     let isCurrentSelection = true;
-    let objectUrl: string | null = null;
+    const abortController = new AbortController();
 
-    setImageProcessing({ status: "processing" });
+    setImageProcessing({ status: "processing", stage: "reading" });
     setClientFieldErrors((currentErrors) => removeFieldError(currentErrors, "image"));
 
     async function prepareSelectedImage() {
       try {
-        const result = await prepareFoodImageForUpload(selectedFile);
+        const result = await prepareFoodImageForUpload(selectedFile, {
+          signal: abortController.signal,
+          onStageChange: (stage) => {
+            if (isCurrentSelection) {
+              setImageProcessing({ status: "processing", stage });
+            }
+          },
+        });
 
         if (!isCurrentSelection) {
           return;
@@ -159,17 +177,19 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
           return;
         }
 
-        if (result.file !== selectedFile) {
-          replaceImageInputFile(result.file);
-        }
-
-        replaceThumbnailInputFile(result.thumbnailFile);
-        objectUrl = URL.createObjectURL(result.file);
-        setPreviewUrl(objectUrl);
+        const nextPreviewUrl = URL.createObjectURL(result.original);
+        replacePreparedImage({
+          original: result.original,
+          thumbnail: result.thumbnail,
+          previewUrl: nextPreviewUrl,
+          wasCompressed: result.wasCompressed,
+        });
+        setExistingPreviewUrl(null);
         setImageAction("replace");
         setImageProcessing({
           status: "ready",
-          fileSize: result.file.size,
+          fileSize: result.original.size,
+          thumbnailSize: result.thumbnail.size,
           wasCompressed: result.wasCompressed,
         });
       } catch (error) {
@@ -193,28 +213,25 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
 
     return () => {
       isCurrentSelection = false;
-
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
+      abortController.abort();
     };
-  }, [replaceImageInputFile, replaceThumbnailInputFile, resetImageSelection, selectedFile]);
+  }, [replacePreparedImage, resetImageSelection, selectedFile]);
 
   function removeImage() {
     resetField("image");
     if (imageInputRef.current) {
       imageInputRef.current.value = "";
     }
-    if (thumbnailInputRef.current) {
-      thumbnailInputRef.current.value = "";
-    }
-    setPreviewUrl(null);
+    replacePreparedImage(null);
+    setExistingPreviewUrl(null);
     setImageProcessing({ status: "idle" });
     setClientFieldErrors((currentErrors) => removeFieldError(currentErrors, "image"));
     setImageAction(food?.image_path ? "remove" : "keep");
   }
 
-  function validateClientForm(event: FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
     const formData = new FormData(event.currentTarget);
     const nextErrors: FoodMutationState["fieldErrors"] = {};
 
@@ -231,11 +248,29 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
       nextErrors.image = "Image is still being prepared. Please wait.";
     }
 
+    if (imageAction === "replace" && !preparedImage) {
+      nextErrors.image = "Image could not be prepared on this device. Please choose another image.";
+    }
+
     setClientFieldErrors(nextErrors);
 
     if (Object.keys(nextErrors).length > 0) {
-      event.preventDefault();
+      setIsSubmitLocked(false);
+      return;
     }
+
+    formData.delete("image");
+    formData.delete("thumbnail");
+
+    if (imageAction === "replace" && preparedImage) {
+      formData.append("image", preparedImage.original);
+      formData.append("thumbnail", preparedImage.thumbnail);
+    }
+
+    setIsSubmitLocked(true);
+    startTransition(() => {
+      formAction(formData);
+    });
   }
 
   function handleNutritionInputChange(
@@ -257,13 +292,13 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
     return clientFieldErrors[field] ?? state.fieldErrors[field];
   }
 
-  const previewImageSrc = previewUrl ?? DEFAULT_FOOD_IMAGE_SRC;
+  const previewImageSrc = preparedImage?.previewUrl ?? existingPreviewUrl ?? DEFAULT_FOOD_IMAGE_SRC;
+  const isSaving = isActionPending || isSubmitLocked;
 
   return (
     <form
-      action={formAction}
       className="grid min-w-0 gap-4 rounded-md border border-border bg-card p-4 shadow-sm sm:gap-5 sm:p-5"
-      onSubmit={validateClientForm}
+      onSubmit={handleSubmit}
     >
       <input name="imageAction" type="hidden" value={imageAction} />
       {state.message ? (
@@ -286,10 +321,14 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
                 className="sr-only"
                 onChange={(event) => {
                   imageRegistration.onChange(event);
+                  replacePreparedImage(null);
                   setImageProcessing({ status: "idle" });
                   setClientFieldErrors((currentErrors) =>
                     removeFieldError(currentErrors, "image"),
                   );
+                }}
+                onClick={(event) => {
+                  event.currentTarget.value = "";
                 }}
                 ref={(element) => {
                   imageRegistration.ref(element);
@@ -298,15 +337,7 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
                 type="file"
               />
               </label>
-              <input
-                aria-hidden="true"
-                className="sr-only"
-                name="thumbnail"
-                ref={thumbnailInputRef}
-                tabIndex={-1}
-                type="file"
-              />
-              {previewUrl ? (
+              {preparedImage || existingPreviewUrl ? (
                 <button
                   aria-label="Remove image"
                   className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border bg-card/95 text-muted-foreground shadow-sm transition hover:border-coral hover:bg-card hover:text-coral focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-coral/15"
@@ -319,15 +350,18 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
             </div>
           </div>
           <p className="text-xs leading-5 text-muted-foreground">
-            JPEG, PNG, WebP, or AVIF. Large images are resized automatically.
+            JPEG, PNG, WebP, AVIF, HEIC, or HEIF. Large images are resized automatically.
           </p>
           {imageProcessing.status === "processing" ? (
-            <p className="text-xs leading-5 text-muted-foreground">Preparing image...</p>
+            <p className="text-xs leading-5 text-muted-foreground">
+              {formatImagePreparationStage(imageProcessing.stage)}
+            </p>
           ) : null}
           {imageProcessing.status === "ready" ? (
             <p className="text-xs leading-5 text-muted-foreground">
               {imageProcessing.wasCompressed ? "Resized preview" : "Selected image"} - Final
-              size: {formatFoodImageFileSize(imageProcessing.fileSize)}
+              size: {formatFoodImageFileSize(imageProcessing.fileSize)}. Thumbnail:{" "}
+              {formatFoodImageFileSize(imageProcessing.thumbnailSize)}. Ready to upload.
             </p>
           ) : null}
           {getFieldError("image") ? (
@@ -411,7 +445,7 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
         </div>
       </div>
       <div className="flex flex-col items-end gap-2 sm:flex-row sm:items-center sm:justify-end">
-        <SubmitButton disabled={imageProcessing.status === "processing"}>
+        <SubmitButton disabled={imageProcessing.status === "processing"} pending={isSaving}>
           {submitLabel}
         </SubmitButton>
       </div>
@@ -506,12 +540,12 @@ function FieldError({
 function SubmitButton({
   children,
   disabled = false,
+  pending = false,
 }: {
   children: ReactNode;
   disabled?: boolean;
+  pending?: boolean;
 }) {
-  const { pending } = useFormStatus();
-
   return (
     <button
       className={cn(
@@ -525,6 +559,22 @@ function SubmitButton({
       {pending ? "Saving..." : children}
     </button>
   );
+}
+
+function formatImagePreparationStage(stage: ImagePreparationStage) {
+  if (stage === "reading") {
+    return "Reading image...";
+  }
+
+  if (stage === "decoding") {
+    return "Decoding image...";
+  }
+
+  if (stage === "resizing") {
+    return "Resizing image...";
+  }
+
+  return "Preparing thumbnail...";
 }
 
 function validateNutritionField(

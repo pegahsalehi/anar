@@ -8,8 +8,8 @@ import {
   buildFoodImagePath,
   buildFoodThumbnailPath,
   foodImagesBucket,
-  removeFoodImage,
   removeFoodImageVariants,
+  validatePreparedFoodImageSignature,
 } from "@/lib/storage/food-images";
 import {
   foodFormSchema,
@@ -23,18 +23,45 @@ import {
 import type { FoodActionState, FoodMutationState } from "@/features/foods/types";
 
 type ServerSupabaseClient = Awaited<ReturnType<typeof createServerSupabaseClient>>;
+type FoodImageUploadOperation = {
+  operationId: string;
+  action: "create" | "update";
+};
+type FoodImageUploadStage =
+  | "authentication"
+  | "validation"
+  | "original-upload"
+  | "thumbnail-upload"
+  | "database-write"
+  | "cleanup";
+type FoodImageUploadLogDetails = {
+  authenticatedUserPresent: boolean;
+  fileType?: string;
+  originalByteSize?: number;
+  thumbnailByteSize?: number;
+  supabaseError?: SafeSupabaseError;
+};
+type SafeSupabaseError = {
+  code?: string;
+  status?: string | number;
+  name?: string;
+};
 
 export async function createFoodAction(
   _previousState: FoodMutationState,
   formData: FormData,
 ): Promise<FoodMutationState> {
+  const operation = createFoodImageUploadOperation("create");
   const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
   if (!user) {
-    return mutationError("You must be signed in to create foods.");
+    logFoodImageUpload(operation, "authentication", {
+      authenticatedUserPresent: false,
+    });
+    return mutationError("Session expired; sign in and try again.");
   }
 
   const parsed = foodFormSchema.safeParse(Object.fromEntries(formData.entries()));
@@ -42,12 +69,48 @@ export async function createFoodAction(
   const thumbnailValidation = validateOptionalFoodThumbnail(formData.get("thumbnail"));
 
   if (!parsed.success || !imageValidation.ok || !thumbnailValidation.ok) {
+    logFoodImageUpload(operation, "validation", {
+      authenticatedUserPresent: true,
+      fileType: getValidatedFileType(imageValidation),
+      originalByteSize: getValidatedFileSize(imageValidation),
+      thumbnailByteSize: getValidatedFileSize(thumbnailValidation),
+    });
     return validationError(
-      parsed.error,
+      undefined,
       !imageValidation.ok
         ? imageValidation.error
         : !thumbnailValidation.ok
           ? thumbnailValidation.error
+          : undefined,
+    );
+  }
+
+  const imageSignatureValidation = imageValidation.file
+    ? await validatePreparedFoodImageSignature(
+        imageValidation.file,
+        "Image could not be prepared on this device. Please choose another image.",
+      )
+    : { ok: true as const };
+  const thumbnailSignatureValidation = thumbnailValidation.file
+    ? await validatePreparedFoodImageSignature(
+        thumbnailValidation.file,
+        "Image thumbnail could not be prepared. Please choose another image.",
+      )
+    : { ok: true as const };
+
+  if (!imageSignatureValidation.ok || !thumbnailSignatureValidation.ok) {
+    logFoodImageUpload(operation, "validation", {
+      authenticatedUserPresent: true,
+      fileType: imageValidation.file?.type,
+      originalByteSize: imageValidation.file?.size,
+      thumbnailByteSize: thumbnailValidation.file?.size,
+    });
+    return validationError(
+      undefined,
+      !imageSignatureValidation.ok
+        ? imageSignatureValidation.error
+        : !thumbnailSignatureValidation.ok
+          ? thumbnailSignatureValidation.error
           : undefined,
     );
   }
@@ -59,7 +122,7 @@ export async function createFoodAction(
   );
 
   if (!duplicateCheck.ok) {
-    return mutationError("Food could not be saved. Please try again.");
+    return mutationError("Food data could not be saved. Please try again.");
   }
 
   if (duplicateCheck.isDuplicate) {
@@ -85,7 +148,13 @@ export async function createFoodAction(
       });
 
     if (uploadError) {
-      return mutationError("Image upload failed. Please try again.");
+      logFoodImageUpload(operation, "original-upload", {
+        authenticatedUserPresent: true,
+        fileType: imageValidation.file.type,
+        originalByteSize: imageValidation.file.size,
+        supabaseError: getSafeSupabaseError(uploadError),
+      });
+      return mutationError("Original image upload failed. Please try again.");
     }
 
     const { error: thumbnailUploadError } = await supabase.storage
@@ -97,8 +166,15 @@ export async function createFoodAction(
       });
 
     if (thumbnailUploadError) {
-      await removeFoodImage(supabase, imagePath);
-      return mutationError("Image upload failed. Please try again.");
+      logFoodImageUpload(operation, "thumbnail-upload", {
+        authenticatedUserPresent: true,
+        fileType: thumbnailValidation.file.type,
+        originalByteSize: imageValidation.file.size,
+        thumbnailByteSize: thumbnailValidation.file.size,
+        supabaseError: getSafeSupabaseError(thumbnailUploadError),
+      });
+      await cleanupFoodImageVariants(supabase, [imagePath], operation);
+      return mutationError("Thumbnail upload failed. Please try again.");
     }
   }
 
@@ -116,13 +192,20 @@ export async function createFoodAction(
   });
 
   if (error) {
-    await removeFoodImageVariants(supabase, [imagePath, thumbnailPath]);
+    logFoodImageUpload(operation, "database-write", {
+      authenticatedUserPresent: true,
+      fileType: imageValidation.file?.type,
+      originalByteSize: imageValidation.file?.size,
+      thumbnailByteSize: thumbnailValidation.file?.size,
+      supabaseError: getSafeSupabaseError(error),
+    });
+    await cleanupFoodImageVariants(supabase, [imagePath, thumbnailPath], operation);
 
     if (isDuplicateFoodNameError(error)) {
       return duplicateFoodNameError();
     }
 
-    return mutationError("Food could not be saved. Please try again.");
+    return mutationError("Food data could not be saved. Please try again.");
   }
 
   revalidatePath("/foods");
@@ -135,13 +218,17 @@ export async function updateFoodAction(
   _previousState: FoodMutationState,
   formData: FormData,
 ): Promise<FoodMutationState> {
+  const operation = createFoodImageUploadOperation("update");
   const supabase = await createServerSupabaseClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
   if (!user) {
-    return mutationError("You must be signed in to update foods.");
+    logFoodImageUpload(operation, "authentication", {
+      authenticatedUserPresent: false,
+    });
+    return mutationError("Session expired; sign in and try again.");
   }
 
   const parsed = foodFormSchema.safeParse(Object.fromEntries(formData.entries()));
@@ -149,12 +236,48 @@ export async function updateFoodAction(
   const thumbnailValidation = validateOptionalFoodThumbnail(formData.get("thumbnail"));
 
   if (!parsed.success || !imageValidation.ok || !thumbnailValidation.ok) {
+    logFoodImageUpload(operation, "validation", {
+      authenticatedUserPresent: true,
+      fileType: getValidatedFileType(imageValidation),
+      originalByteSize: getValidatedFileSize(imageValidation),
+      thumbnailByteSize: getValidatedFileSize(thumbnailValidation),
+    });
     return validationError(
       parsed.error,
       !imageValidation.ok
         ? imageValidation.error
         : !thumbnailValidation.ok
           ? thumbnailValidation.error
+          : undefined,
+    );
+  }
+
+  const imageSignatureValidation = imageValidation.file
+    ? await validatePreparedFoodImageSignature(
+        imageValidation.file,
+        "Image could not be prepared on this device. Please choose another image.",
+      )
+    : { ok: true as const };
+  const thumbnailSignatureValidation = thumbnailValidation.file
+    ? await validatePreparedFoodImageSignature(
+        thumbnailValidation.file,
+        "Image thumbnail could not be prepared. Please choose another image.",
+      )
+    : { ok: true as const };
+
+  if (!imageSignatureValidation.ok || !thumbnailSignatureValidation.ok) {
+    logFoodImageUpload(operation, "validation", {
+      authenticatedUserPresent: true,
+      fileType: imageValidation.file?.type,
+      originalByteSize: imageValidation.file?.size,
+      thumbnailByteSize: thumbnailValidation.file?.size,
+    });
+    return validationError(
+      parsed.error,
+      !imageSignatureValidation.ok
+        ? imageSignatureValidation.error
+        : !thumbnailSignatureValidation.ok
+          ? thumbnailSignatureValidation.error
           : undefined,
     );
   }
@@ -179,7 +302,7 @@ export async function updateFoodAction(
   );
 
   if (!duplicateCheck.ok) {
-    return mutationError("Food could not be updated. Please try again.");
+    return mutationError("Food data could not be saved. Please try again.");
   }
 
   if (duplicateCheck.isDuplicate) {
@@ -212,7 +335,13 @@ export async function updateFoodAction(
       });
 
     if (uploadError) {
-      return mutationError("Image upload failed. Please try again.");
+      logFoodImageUpload(operation, "original-upload", {
+        authenticatedUserPresent: true,
+        fileType: imageValidation.file.type,
+        originalByteSize: imageValidation.file.size,
+        supabaseError: getSafeSupabaseError(uploadError),
+      });
+      return mutationError("Original image upload failed. Please try again.");
     }
 
     const { error: thumbnailUploadError } = await supabase.storage
@@ -224,8 +353,15 @@ export async function updateFoodAction(
       });
 
     if (thumbnailUploadError) {
-      await removeFoodImage(supabase, uploadedImagePath);
-      return mutationError("Image upload failed. Please try again.");
+      logFoodImageUpload(operation, "thumbnail-upload", {
+        authenticatedUserPresent: true,
+        fileType: thumbnailValidation.file.type,
+        originalByteSize: imageValidation.file.size,
+        thumbnailByteSize: thumbnailValidation.file.size,
+        supabaseError: getSafeSupabaseError(thumbnailUploadError),
+      });
+      await cleanupFoodImageVariants(supabase, [uploadedImagePath], operation);
+      return mutationError("Thumbnail upload failed. Please try again.");
     }
 
     nextImagePath = uploadedImagePath;
@@ -249,23 +385,35 @@ export async function updateFoodAction(
     .eq("user_id", user.id);
 
   if (error) {
-    await removeFoodImageVariants(supabase, [uploadedImagePath, uploadedThumbnailPath]);
+    logFoodImageUpload(operation, "database-write", {
+      authenticatedUserPresent: true,
+      fileType: imageValidation.file?.type,
+      originalByteSize: imageValidation.file?.size,
+      thumbnailByteSize: thumbnailValidation.file?.size,
+      supabaseError: getSafeSupabaseError(error),
+    });
+    await cleanupFoodImageVariants(
+      supabase,
+      [uploadedImagePath, uploadedThumbnailPath],
+      operation,
+    );
 
     if (isDuplicateFoodNameError(error)) {
       return duplicateFoodNameError();
     }
 
-    return mutationError("Food could not be updated. Please try again.");
+    return mutationError("Food data could not be saved. Please try again.");
   }
 
   if (
     (existingFood.image_path && existingFood.image_path !== nextImagePath) ||
     (existingFood.thumbnail_path && existingFood.thumbnail_path !== nextThumbnailPath)
   ) {
-    await removeFoodImageVariants(supabase, [
-      existingFood.image_path,
-      existingFood.thumbnail_path,
-    ]);
+    await cleanupFoodImageVariants(
+      supabase,
+      [existingFood.image_path, existingFood.thumbnail_path],
+      operation,
+    );
   }
 
   revalidatePath("/foods");
@@ -400,6 +548,78 @@ function validationError(
   };
 }
 
+function createFoodImageUploadOperation(
+  action: FoodImageUploadOperation["action"],
+): FoodImageUploadOperation {
+  return {
+    operationId: crypto.randomUUID(),
+    action,
+  };
+}
+
+function logFoodImageUpload(
+  operation: FoodImageUploadOperation,
+  stage: FoodImageUploadStage,
+  details: FoodImageUploadLogDetails,
+) {
+  console.warn("food-image-upload", {
+    operationId: operation.operationId,
+    action: operation.action,
+    stage,
+    authenticatedUserPresent: details.authenticatedUserPresent,
+    fileType: details.fileType,
+    originalByteSize: details.originalByteSize,
+    thumbnailByteSize: details.thumbnailByteSize,
+    supabaseError: details.supabaseError,
+  });
+}
+
+async function cleanupFoodImageVariants(
+  supabase: ServerSupabaseClient,
+  paths: Array<string | null | undefined>,
+  operation: FoodImageUploadOperation,
+) {
+  try {
+    const result = await removeFoodImageVariants(supabase, paths);
+
+    if (result?.error) {
+      logFoodImageUpload(operation, "cleanup", {
+        authenticatedUserPresent: true,
+        supabaseError: getSafeSupabaseError(result.error),
+      });
+    }
+  } catch (error) {
+    logFoodImageUpload(operation, "cleanup", {
+      authenticatedUserPresent: true,
+      supabaseError: getSafeSupabaseError(error),
+    });
+  }
+}
+
+function getValidatedFile(
+  result:
+    | { ok: true; file: { type: string; size: number } | null }
+    | { ok: false; error: string },
+) {
+  return result.ok ? result.file : null;
+}
+
+function getValidatedFileType(
+  result:
+    | { ok: true; file: { type: string; size: number } | null }
+    | { ok: false; error: string },
+) {
+  return getValidatedFile(result)?.type;
+}
+
+function getValidatedFileSize(
+  result:
+    | { ok: true; file: { type: string; size: number } | null }
+    | { ok: false; error: string },
+) {
+  return getValidatedFile(result)?.size;
+}
+
 async function hasDuplicateActiveFoodName(
   supabase: ServerSupabaseClient,
   userId: string,
@@ -455,4 +675,29 @@ function foodActionError(message: string): FoodActionState {
 
 function isDuplicateFoodNameError(error: { code?: string }) {
   return error.code === "23505";
+}
+
+function getSafeSupabaseError(error: unknown): SafeSupabaseError | undefined {
+  if (!error || typeof error !== "object") {
+    return undefined;
+  }
+
+  const record = error as Record<string, unknown>;
+  const safeError: SafeSupabaseError = {};
+
+  if (typeof record.code === "string") {
+    safeError.code = record.code;
+  }
+
+  if (typeof record.status === "string" || typeof record.status === "number") {
+    safeError.status = record.status;
+  } else if (typeof record.statusCode === "string" || typeof record.statusCode === "number") {
+    safeError.status = record.statusCode;
+  }
+
+  if (typeof record.name === "string") {
+    safeError.name = record.name;
+  }
+
+  return Object.keys(safeError).length > 0 ? safeError : undefined;
 }
