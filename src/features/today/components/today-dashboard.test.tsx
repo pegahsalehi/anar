@@ -12,7 +12,6 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/features/today/actions", () => ({
   addFoodLogAction: vi.fn(),
   deleteFoodLogAction: vi.fn(),
-  getLogFoodImageUrlAction: vi.fn(),
   getLogFoodOptionsAction: vi.fn(),
   updateFoodLogGramsAction: vi.fn(),
 }));

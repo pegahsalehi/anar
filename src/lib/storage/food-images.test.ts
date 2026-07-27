@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildFoodImagePath,
+  buildFoodThumbnailPath,
   createSignedImageUrlMap,
   foodImagesBucket,
+  getFoodDisplayImagePath,
   maxFoodImageSizeBytes,
   removeFoodImage,
+  removeFoodImageVariants,
   validateFoodImage,
   type FoodImageFile,
 } from "@/lib/storage/food-images";
@@ -23,6 +26,27 @@ describe("food image storage helpers", () => {
     expect(buildFoodImagePath("user-123", "image/png")).toBe(
       "user-123/00000000-0000-4000-8000-000000000000.png",
     );
+  });
+
+  it("stores thumbnails under a private user thumbnail folder", () => {
+    expect(buildFoodThumbnailPath("user-123/food-original.jpg", "image/webp")).toBe(
+      "user-123/thumbs/food-original.webp",
+    );
+  });
+
+  it("prefers thumbnail paths for display while falling back for legacy images", () => {
+    expect(
+      getFoodDisplayImagePath({
+        image_path: "user-123/original.webp",
+        thumbnail_path: "user-123/thumbs/original.webp",
+      }),
+    ).toBe("user-123/thumbs/original.webp");
+    expect(
+      getFoodDisplayImagePath({
+        image_path: "user-123/original.webp",
+        thumbnail_path: null,
+      }),
+    ).toBe("user-123/original.webp");
   });
 
   it("validates allowed type and size", () => {
@@ -77,6 +101,27 @@ describe("food image storage helpers", () => {
 
     expect(from).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("removes original and thumbnail variants without duplicate storage calls", async () => {
+    const remove = vi.fn();
+    const from = vi.fn(() => ({ remove }));
+    const supabase = {
+      storage: { from },
+    };
+
+    await removeFoodImageVariants(supabase as never, [
+      "user-123/original.webp",
+      "user-123/thumbs/original.webp",
+      "user-123/thumbs/original.webp",
+      DEFAULT_FOOD_IMAGE_SRC,
+    ]);
+
+    expect(from).toHaveBeenCalledWith(foodImagesBucket);
+    expect(remove).toHaveBeenCalledWith([
+      "user-123/original.webp",
+      "user-123/thumbs/original.webp",
+    ]);
   });
 });
 

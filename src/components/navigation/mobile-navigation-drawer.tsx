@@ -94,7 +94,7 @@ export function MobileNavigationDrawer() {
       <button
         aria-label="Close navigation menu"
         className={cn(
-          "absolute inset-0 h-full w-full bg-foreground/24 backdrop-blur-[2px] transition-opacity duration-200",
+          "absolute inset-0 h-full w-full bg-foreground/24 transition-opacity duration-200 sm:backdrop-blur-[2px]",
           isOpen ? "opacity-100" : "opacity-0",
         )}
         onClick={closeDrawer}

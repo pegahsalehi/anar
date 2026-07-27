@@ -6,6 +6,19 @@ export type FoodListItem = FoodRow & {
   imageUrl: string | null;
 };
 
+export type FoodPaginationCursor = {
+  isFavorite: boolean;
+  createdAt: string;
+  id: string;
+};
+
+export type FoodPageResult = {
+  foods: FoodListItem[];
+  error: string | null;
+  nextCursor: string | null;
+  hasNextPage: boolean;
+};
+
 export type FoodFormValues = {
   name: string;
   caloriesPer100g: string;

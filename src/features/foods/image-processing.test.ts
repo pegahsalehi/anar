@@ -76,6 +76,7 @@ describe("food image processing helpers", () => {
 
   it("normalizes valid JPEG files with empty MIME metadata", async () => {
     mockCreateImageBitmap();
+    mockCanvasEncoding("image/webp", 1200);
 
     const result = await prepareFoodImageForUpload(
       fileFromBytes("camera-download", "", bytes(0xff, 0xd8, 0xff, 0xe0)),
@@ -85,6 +86,8 @@ describe("food image processing helpers", () => {
     if (result.ok) {
       expect(result.file.type).toBe("image/jpeg");
       expect(result.file.name).toBe("camera-download.jpg");
+      expect(result.thumbnailFile.type).toBe("image/webp");
+      expect(result.thumbnailFile.name).toBe("camera-download-thumb.webp");
       expect(result.wasCompressed).toBe(false);
     }
   });
@@ -101,6 +104,7 @@ describe("food image processing helpers", () => {
     if (result.ok) {
       expect(result.file.type).toBe("image/webp");
       expect(result.file.name).toBe("avocado.webp");
+      expect(result.thumbnailFile.type).toBe("image/webp");
       expect(result.wasCompressed).toBe(true);
     }
   });

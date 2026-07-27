@@ -275,20 +275,6 @@ function renderHistory() {
       activeDateCounts={{ "2026-07-21": 2 }}
       activeDates={["2026-07-21"]}
       selectedDate="2026-07-21"
-      streak={{
-        activeDays: 1,
-        currentStreak: 1,
-        longestStreak: 1,
-        weekDays: [
-          { date: "2026-07-20", isComplete: false, isToday: false, label: "M" },
-          { date: "2026-07-21", isComplete: true, isToday: true, label: "T" },
-          { date: "2026-07-22", isComplete: false, isToday: false, label: "W" },
-          { date: "2026-07-23", isComplete: false, isToday: false, label: "T" },
-          { date: "2026-07-24", isComplete: false, isToday: false, label: "F" },
-          { date: "2026-07-25", isComplete: false, isToday: false, label: "S" },
-          { date: "2026-07-26", isComplete: false, isToday: false, label: "S" },
-        ],
-      }}
       weeklyProgress={weeklyProgressData()}
     />,
   );

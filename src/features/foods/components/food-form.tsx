@@ -76,6 +76,7 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
     status: "idle",
   });
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const thumbnailInputRef = useRef<HTMLInputElement | null>(null);
   const { register, resetField, watch } = useForm<RegisteredFoodFormValues>({
     defaultValues: {
       name: food?.name ?? "",
@@ -102,18 +103,31 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
     if (imageInputRef.current) {
       imageInputRef.current.value = "";
     }
+    if (thumbnailInputRef.current) {
+      thumbnailInputRef.current.value = "";
+    }
     setPreviewUrl(imageUrl ?? null);
     setImageAction("keep");
   }, [imageUrl, resetField]);
 
   const replaceImageInputFile = useCallback((file: File) => {
-    if (!imageInputRef.current) {
+    if (!imageInputRef.current || typeof DataTransfer === "undefined") {
       return;
     }
 
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(file);
     imageInputRef.current.files = dataTransfer.files;
+  }, []);
+
+  const replaceThumbnailInputFile = useCallback((file: File) => {
+    if (!thumbnailInputRef.current || typeof DataTransfer === "undefined") {
+      return;
+    }
+
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(file);
+    thumbnailInputRef.current.files = dataTransfer.files;
   }, []);
 
   useEffect(() => {
@@ -149,6 +163,7 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
           replaceImageInputFile(result.file);
         }
 
+        replaceThumbnailInputFile(result.thumbnailFile);
         objectUrl = URL.createObjectURL(result.file);
         setPreviewUrl(objectUrl);
         setImageAction("replace");
@@ -183,12 +198,15 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [replaceImageInputFile, resetImageSelection, selectedFile]);
+  }, [replaceImageInputFile, replaceThumbnailInputFile, resetImageSelection, selectedFile]);
 
   function removeImage() {
     resetField("image");
     if (imageInputRef.current) {
       imageInputRef.current.value = "";
+    }
+    if (thumbnailInputRef.current) {
+      thumbnailInputRef.current.value = "";
     }
     setPreviewUrl(null);
     setImageProcessing({ status: "idle" });
@@ -280,6 +298,14 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
                 type="file"
               />
               </label>
+              <input
+                aria-hidden="true"
+                className="sr-only"
+                name="thumbnail"
+                ref={thumbnailInputRef}
+                tabIndex={-1}
+                type="file"
+              />
               {previewUrl ? (
                 <button
                   aria-label="Remove image"

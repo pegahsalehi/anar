@@ -11,6 +11,7 @@ export const metadata = {
 
 type FoodsPageProps = {
   searchParams: Promise<{
+    cursor?: string;
     q?: string;
     created?: string;
     updated?: string;
@@ -18,11 +19,14 @@ type FoodsPageProps = {
 };
 
 export default async function FoodsPage({ searchParams }: FoodsPageProps) {
-  const { q, created, updated } = await searchParams;
+  const { cursor, q, created, updated } = await searchParams;
   const searchTerm = q?.trim() ?? "";
-  const { foods, error } = await getAuthenticatedFoods(searchTerm);
+  const { foods, error, hasNextPage, nextCursor } = await getAuthenticatedFoods({
+    cursor,
+    searchTerm,
+  });
   const notice = created ? "Food created." : updated ? "Food updated." : null;
-  const isEmptyLibrary = foods.length === 0 && !searchTerm;
+  const isEmptyLibrary = foods.length === 0 && !searchTerm && !cursor;
 
   return (
     <div className="min-w-0 space-y-5 sm:space-y-7">
@@ -71,11 +75,26 @@ export default async function FoodsPage({ searchParams }: FoodsPageProps) {
       </form>
 
       {foods.length > 0 ? (
-        <div className="grid gap-2.5 sm:gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {foods.map((food) => (
-            <FoodCard food={food} key={food.id} />
-          ))}
-        </div>
+        <>
+          <div className="grid gap-2.5 sm:gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {foods.map((food) => (
+              <FoodCard food={food} key={food.id} />
+            ))}
+          </div>
+          {hasNextPage && nextCursor ? (
+            <div className="flex justify-center pt-1 sm:pt-2">
+              <Link
+                className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-card px-4 py-2 text-sm font-semibold text-foreground shadow-sm transition hover:border-primary/40 hover:bg-surface-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                href={`/foods?${buildFoodsPageQuery({
+                  cursor: nextCursor,
+                  searchTerm,
+                })}`}
+              >
+                Next foods
+              </Link>
+            </div>
+          ) : null}
+        </>
       ) : (
         <IllustratedEmptyState
           title={searchTerm ? "No matching foods" : "Your library is empty"}
@@ -103,4 +122,20 @@ export default async function FoodsPage({ searchParams }: FoodsPageProps) {
       )}
     </div>
   );
+}
+
+function buildFoodsPageQuery({
+  cursor,
+  searchTerm,
+}: {
+  cursor: string;
+  searchTerm: string;
+}) {
+  const params = new URLSearchParams({ cursor });
+
+  if (searchTerm) {
+    params.set("q", searchTerm);
+  }
+
+  return params.toString();
 }

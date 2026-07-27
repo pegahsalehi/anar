@@ -6,10 +6,16 @@ import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import {
   buildFoodImagePath,
+  buildFoodThumbnailPath,
   foodImagesBucket,
   removeFoodImage,
+  removeFoodImageVariants,
 } from "@/lib/storage/food-images";
-import { foodFormSchema, validateOptionalFoodImage } from "@/features/foods/schemas";
+import {
+  foodFormSchema,
+  validateOptionalFoodImage,
+  validateOptionalFoodThumbnail,
+} from "@/features/foods/schemas";
 import {
   duplicateFoodNameMessage,
   normalizeFoodNameForDuplicate,
@@ -33,9 +39,17 @@ export async function createFoodAction(
 
   const parsed = foodFormSchema.safeParse(Object.fromEntries(formData.entries()));
   const imageValidation = validateOptionalFoodImage(formData.get("image"));
+  const thumbnailValidation = validateOptionalFoodThumbnail(formData.get("thumbnail"));
 
-  if (!parsed.success || !imageValidation.ok) {
-    return validationError(parsed.error, imageValidation.ok ? undefined : imageValidation.error);
+  if (!parsed.success || !imageValidation.ok || !thumbnailValidation.ok) {
+    return validationError(
+      parsed.error,
+      !imageValidation.ok
+        ? imageValidation.error
+        : !thumbnailValidation.ok
+          ? thumbnailValidation.error
+          : undefined,
+    );
   }
 
   const duplicateCheck = await hasDuplicateActiveFoodName(
@@ -53,9 +67,15 @@ export async function createFoodAction(
   }
 
   let imagePath: string | null = null;
+  let thumbnailPath: string | null = null;
 
   if (imageValidation.file) {
+    if (!thumbnailValidation.file) {
+      return mutationError("Image thumbnail could not be prepared. Please choose another image.");
+    }
+
     imagePath = buildFoodImagePath(user.id, imageValidation.file.type);
+    thumbnailPath = buildFoodThumbnailPath(imagePath, thumbnailValidation.file.type);
     const { error: uploadError } = await supabase.storage
       .from(foodImagesBucket)
       .upload(imagePath, imageValidation.file, {
@@ -67,12 +87,26 @@ export async function createFoodAction(
     if (uploadError) {
       return mutationError("Image upload failed. Please try again.");
     }
+
+    const { error: thumbnailUploadError } = await supabase.storage
+      .from(foodImagesBucket)
+      .upload(thumbnailPath, thumbnailValidation.file, {
+        cacheControl: "31536000",
+        contentType: thumbnailValidation.file.type,
+        upsert: false,
+      });
+
+    if (thumbnailUploadError) {
+      await removeFoodImage(supabase, imagePath);
+      return mutationError("Image upload failed. Please try again.");
+    }
   }
 
   const { error } = await supabase.from("foods").insert({
     user_id: user.id,
     name: parsed.data.name,
     image_path: imagePath,
+    thumbnail_path: thumbnailPath,
     calories_per_100g: parsed.data.caloriesPer100g,
     protein_per_100g: parsed.data.proteinPer100g,
     carbohydrates_per_100g: parsed.data.carbohydratesPer100g,
@@ -82,7 +116,7 @@ export async function createFoodAction(
   });
 
   if (error) {
-    await removeFoodImage(supabase, imagePath);
+    await removeFoodImageVariants(supabase, [imagePath, thumbnailPath]);
 
     if (isDuplicateFoodNameError(error)) {
       return duplicateFoodNameError();
@@ -112,14 +146,22 @@ export async function updateFoodAction(
 
   const parsed = foodFormSchema.safeParse(Object.fromEntries(formData.entries()));
   const imageValidation = validateOptionalFoodImage(formData.get("image"));
+  const thumbnailValidation = validateOptionalFoodThumbnail(formData.get("thumbnail"));
 
-  if (!parsed.success || !imageValidation.ok) {
-    return validationError(parsed.error, imageValidation.ok ? undefined : imageValidation.error);
+  if (!parsed.success || !imageValidation.ok || !thumbnailValidation.ok) {
+    return validationError(
+      parsed.error,
+      !imageValidation.ok
+        ? imageValidation.error
+        : !thumbnailValidation.ok
+          ? thumbnailValidation.error
+          : undefined,
+    );
   }
 
   const { data: existingFood, error: loadError } = await supabase
     .from("foods")
-    .select("id, image_path")
+    .select("id, image_path, thumbnail_path")
     .eq("id", foodId)
     .eq("user_id", user.id)
     .is("deleted_at", null)
@@ -145,14 +187,22 @@ export async function updateFoodAction(
   }
 
   let nextImagePath = existingFood.image_path;
+  let nextThumbnailPath = existingFood.thumbnail_path;
   let uploadedImagePath: string | null = null;
+  let uploadedThumbnailPath: string | null = null;
 
   if (parsed.data.imageAction === "remove") {
     nextImagePath = null;
+    nextThumbnailPath = null;
   }
 
   if (parsed.data.imageAction === "replace" && imageValidation.file) {
+    if (!thumbnailValidation.file) {
+      return mutationError("Image thumbnail could not be prepared. Please choose another image.");
+    }
+
     uploadedImagePath = buildFoodImagePath(user.id, imageValidation.file.type);
+    uploadedThumbnailPath = buildFoodThumbnailPath(uploadedImagePath, thumbnailValidation.file.type);
     const { error: uploadError } = await supabase.storage
       .from(foodImagesBucket)
       .upload(uploadedImagePath, imageValidation.file, {
@@ -165,7 +215,21 @@ export async function updateFoodAction(
       return mutationError("Image upload failed. Please try again.");
     }
 
+    const { error: thumbnailUploadError } = await supabase.storage
+      .from(foodImagesBucket)
+      .upload(uploadedThumbnailPath, thumbnailValidation.file, {
+        cacheControl: "31536000",
+        contentType: thumbnailValidation.file.type,
+        upsert: false,
+      });
+
+    if (thumbnailUploadError) {
+      await removeFoodImage(supabase, uploadedImagePath);
+      return mutationError("Image upload failed. Please try again.");
+    }
+
     nextImagePath = uploadedImagePath;
+    nextThumbnailPath = uploadedThumbnailPath;
   }
 
   const { error } = await supabase
@@ -173,6 +237,7 @@ export async function updateFoodAction(
     .update({
       name: parsed.data.name,
       image_path: nextImagePath,
+      thumbnail_path: nextThumbnailPath,
       calories_per_100g: parsed.data.caloriesPer100g,
       protein_per_100g: parsed.data.proteinPer100g,
       carbohydrates_per_100g: parsed.data.carbohydratesPer100g,
@@ -184,7 +249,7 @@ export async function updateFoodAction(
     .eq("user_id", user.id);
 
   if (error) {
-    await removeFoodImage(supabase, uploadedImagePath);
+    await removeFoodImageVariants(supabase, [uploadedImagePath, uploadedThumbnailPath]);
 
     if (isDuplicateFoodNameError(error)) {
       return duplicateFoodNameError();
@@ -193,8 +258,14 @@ export async function updateFoodAction(
     return mutationError("Food could not be updated. Please try again.");
   }
 
-  if (existingFood.image_path && existingFood.image_path !== nextImagePath) {
-    await removeFoodImage(supabase, existingFood.image_path);
+  if (
+    (existingFood.image_path && existingFood.image_path !== nextImagePath) ||
+    (existingFood.thumbnail_path && existingFood.thumbnail_path !== nextThumbnailPath)
+  ) {
+    await removeFoodImageVariants(supabase, [
+      existingFood.image_path,
+      existingFood.thumbnail_path,
+    ]);
   }
 
   revalidatePath("/foods");
@@ -251,9 +322,25 @@ export async function softDeleteFoodAction(
     return foodActionError("You must be signed in to delete foods.");
   }
 
+  const { data: existingFood, error: loadError } = await supabase
+    .from("foods")
+    .select("id, image_path, thumbnail_path")
+    .eq("id", foodId)
+    .eq("user_id", user.id)
+    .is("deleted_at", null)
+    .maybeSingle();
+
+  if (loadError || !existingFood) {
+    return foodActionError("The food could not be deleted. Please try again.");
+  }
+
   const { data, error } = await supabase
     .from("foods")
-    .update({ deleted_at: new Date().toISOString() })
+    .update({
+      deleted_at: new Date().toISOString(),
+      image_path: null,
+      thumbnail_path: null,
+    })
     .eq("id", foodId)
     .eq("user_id", user.id)
     .is("deleted_at", null)
@@ -263,6 +350,11 @@ export async function softDeleteFoodAction(
   if (error || !data) {
     return foodActionError("The food could not be deleted. Please try again.");
   }
+
+  await removeFoodImageVariants(supabase, [
+    existingFood.image_path,
+    existingFood.thumbnail_path,
+  ]);
 
   revalidatePath("/foods");
   revalidatePath("/today");

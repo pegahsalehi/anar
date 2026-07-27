@@ -2,8 +2,10 @@
 
 import { useEffect } from "react";
 
-const cleanupVersion = "anar-legacy-sw-cleanup-v1";
+const cleanupVersion = "anar-legacy-sw-cleanup-v2";
+const cleanupAttemptKey = `${cleanupVersion}:attempts`;
 const cacheNamePrefix = "anar-static-";
+const maxCleanupAttempts = 5;
 
 // Temporary migration cleanup for users who may still have the old Anar
 // Service Worker installed. Remove after most clients have migrated.
@@ -14,7 +16,7 @@ export function LegacyServiceWorkerCleanup() {
     }
 
     try {
-      if (window.localStorage.getItem(cleanupVersion) === "done") {
+      if (window.localStorage.getItem(cleanupVersion) === "done" || getCleanupAttempts() >= maxCleanupAttempts) {
         return;
       }
     } catch {
@@ -23,7 +25,7 @@ export function LegacyServiceWorkerCleanup() {
 
     const runCleanup = () => {
       void cleanupLegacyServiceWorkerRuntime().catch(() => {
-        markCleanupAttempted();
+        markCleanupFailed();
       });
     };
 
@@ -44,29 +46,54 @@ export function LegacyServiceWorkerCleanup() {
 }
 
 async function cleanupLegacyServiceWorkerRuntime() {
-  try {
-    await Promise.all([unregisterServiceWorkers(), deleteLegacyCaches()]);
-  } finally {
-    markCleanupAttempted();
+  const wasControlled = Boolean(navigator.serviceWorker?.controller);
+  const [unregisteredCount] = await Promise.all([
+    unregisterServiceWorkers(),
+    deleteLegacyCaches(),
+  ]);
+
+  markCleanupDone();
+
+  if (wasControlled && unregisteredCount > 0) {
+    window.location.reload();
   }
 }
 
-function markCleanupAttempted() {
+function markCleanupDone() {
   try {
     window.localStorage.setItem(cleanupVersion, "done");
+    window.localStorage.removeItem(cleanupAttemptKey);
   } catch {
     // This temporary migration cleanup may be removed after most users have
     // migrated away from the old Service Worker version.
   }
 }
 
+function markCleanupFailed() {
+  try {
+    window.localStorage.setItem(cleanupAttemptKey, String(getCleanupAttempts() + 1));
+  } catch {
+    // If storage is unavailable, the cleanup will be retried on a future render.
+  }
+}
+
+function getCleanupAttempts() {
+  try {
+    return Number(window.localStorage.getItem(cleanupAttemptKey) ?? "0") || 0;
+  } catch {
+    return 0;
+  }
+}
+
 async function unregisterServiceWorkers() {
   if (!("serviceWorker" in navigator) || !navigator.serviceWorker?.getRegistrations) {
-    return;
+    return 0;
   }
 
   const registrations = await navigator.serviceWorker.getRegistrations();
-  await Promise.all(registrations.map((registration) => registration.unregister()));
+  const results = await Promise.all(registrations.map((registration) => registration.unregister()));
+
+  return results.filter(Boolean).length;
 }
 
 async function deleteLegacyCaches() {

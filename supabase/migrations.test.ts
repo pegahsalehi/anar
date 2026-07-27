@@ -92,6 +92,15 @@ const todayLogDayStatsMigration = fs.readFileSync(
   ),
   "utf8",
 );
+const mobilePerformanceMigration = fs.readFileSync(
+  path.join(
+    process.cwd(),
+    "supabase",
+    "migrations",
+    "20260727090000_mobile_performance_data_paths.sql",
+  ),
+  "utf8",
+);
 
 describe("Supabase migrations", () => {
   it("grant app-owned tables only to authenticated", () => {
@@ -283,6 +292,47 @@ describe("Supabase migrations", () => {
     );
     expect(todayLogDayStatsMigration).toContain(
       "grant execute on function public.get_today_log_day_stats(date) to authenticated;",
+    );
+  });
+
+  it("adds authenticated mobile performance RPCs and thumbnail-safe columns", () => {
+    expect(mobilePerformanceMigration).toContain("add column if not exists thumbnail_path");
+    expect(mobilePerformanceMigration).toContain(
+      "add column if not exists thumbnail_path_snapshot",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "create or replace function public.get_today_dashboard",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "create or replace function public.get_food_library_page",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "create or replace function public.get_food_log_date_counts",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "create or replace function public.search_log_food_options",
+    );
+    expect(mobilePerformanceMigration).toContain("security invoker");
+    expect(mobilePerformanceMigration).toContain("where food_logs.user_id = auth.uid()");
+    expect(mobilePerformanceMigration).toContain("where foods.user_id = auth.uid()");
+    expect(mobilePerformanceMigration).not.toMatch(/p_user_id/i);
+    expect(mobilePerformanceMigration).toContain(
+      "grant execute on function public.get_today_dashboard(date, integer) to authenticated;",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "grant execute on function public.get_food_library_page(text, boolean, timestamptz, uuid, integer) to authenticated;",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "grant execute on function public.get_food_log_date_counts(date, date) to authenticated;",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "grant execute on function public.search_log_food_options(text, integer) to authenticated;",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "foods_user_active_favorite_created_id_idx",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "food_logs_user_local_log_date_logged_at_id_idx",
     );
   });
 });

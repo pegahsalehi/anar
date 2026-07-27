@@ -13,8 +13,11 @@ export function FoodImage({ src, alt, className }: FoodImageProps) {
     <img
       alt={alt}
       className={cn("h-full w-full rounded-md object-cover", className)}
+      decoding="async"
+      height={64}
       loading="lazy"
       src={src ?? DEFAULT_FOOD_IMAGE_SRC}
+      width={64}
     />
   );
 }

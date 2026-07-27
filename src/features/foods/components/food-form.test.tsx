@@ -53,6 +53,7 @@ describe("FoodForm image preview", () => {
     prepareFoodImageForUploadMock.mockResolvedValue({
       ok: true,
       file: imageFile,
+      thumbnailFile: thumbnailFile(),
       wasCompressed: false,
     });
     const { container } = render(<FoodForm action={vi.fn()} submitLabel="Save food" />);
@@ -152,7 +153,12 @@ describe("FoodForm image preview", () => {
 
   it("blocks submission while image preparation is still running", async () => {
     const user = userEvent.setup();
-    let resolvePreparation: (value: { ok: true; file: File; wasCompressed: boolean }) => void =
+    let resolvePreparation: (value: {
+      ok: true;
+      file: File;
+      thumbnailFile: File;
+      wasCompressed: boolean;
+    }) => void =
       () => {};
     const imageFile = new File(["image"], "walnuts.png", { type: "image/png" });
     prepareFoodImageForUploadMock.mockReturnValue(
@@ -167,7 +173,7 @@ describe("FoodForm image preview", () => {
     expect(await screen.findByText("Preparing image...")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save food" })).toBeDisabled();
 
-    resolvePreparation({ ok: true, file: imageFile, wasCompressed: false });
+    resolvePreparation({ ok: true, file: imageFile, thumbnailFile: thumbnailFile(), wasCompressed: false });
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Save food" })).toBeEnabled());
   });
@@ -183,6 +189,7 @@ describe("FoodForm image preview", () => {
       .mockResolvedValueOnce({
         ok: true,
         file: validImage,
+        thumbnailFile: thumbnailFile(),
         wasCompressed: false,
       });
     const { container } = render(<FoodForm action={vi.fn()} submitLabel="Save food" />);
@@ -210,6 +217,7 @@ function food(): FoodRow {
     user_id: "user-1",
     name: "Feta cheese Coop",
     image_path: "user-1/feta.webp",
+    thumbnail_path: "user-1/thumbs/feta.webp",
     calories_per_100g: 260,
     protein_per_100g: 14,
     carbohydrates_per_100g: 2,
@@ -220,4 +228,8 @@ function food(): FoodRow {
     created_at: "2026-07-22T08:00:00.000Z",
     updated_at: "2026-07-22T08:00:00.000Z",
   };
+}
+
+function thumbnailFile() {
+  return new File(["thumb"], "food-thumb.webp", { type: "image/webp" });
 }

@@ -1,4 +1,7 @@
-import { createSignedImageUrlMap } from "@/lib/storage/food-images";
+import {
+  createSignedImageUrlMap,
+  getFoodDisplayImagePath,
+} from "@/lib/storage/food-images";
 import { getLocalISODate, parseISODate } from "@/lib/dates";
 import { formatDate, formatTime } from "@/lib/format";
 import { getServerAuthContext } from "@/lib/supabase/auth";
@@ -29,6 +32,7 @@ type TodayFoodRow = Pick<
   | "id"
   | "name"
   | "image_path"
+  | "thumbnail_path"
   | "calories_per_100g"
   | "protein_per_100g"
   | "carbohydrates_per_100g"
@@ -43,6 +47,16 @@ type TodayLogDayStatsRow = {
   longest_streak: number | null;
   recent_active_dates: string[] | null;
 };
+type TodayDashboardRpcRow = {
+  goal: GoalRow | null;
+  foods: TodayFoodRow[];
+  logs: FoodLogRow[];
+  current_streak: number | null;
+  longest_streak: number | null;
+  active_days: number | null;
+  recent_active_dates: string[] | null;
+  has_more_foods: boolean | null;
+};
 type GoalRow = Pick<
   Database["public"]["Tables"]["daily_goals"]["Row"],
   | "calories_target"
@@ -51,10 +65,6 @@ type GoalRow = Pick<
   | "fat_target"
 >;
 
-const todayLogColumns =
-  "id, food_id, consumed_grams, logged_at, local_log_date, food_name_snapshot, image_path_snapshot, calories_per_100g_snapshot, protein_per_100g_snapshot, carbohydrates_per_100g_snapshot, fat_per_100g_snapshot";
-const todayFoodColumns =
-  "id, name, image_path, calories_per_100g, protein_per_100g, carbohydrates_per_100g, fat_per_100g, is_favorite, created_at";
 const quickFoodLimit = 8;
 
 export async function getTodayDashboardData(): Promise<TodayDashboardData> {
@@ -77,68 +87,27 @@ export async function getTodayDashboardData(): Promise<TodayDashboardData> {
   const timeFormat = profile?.time_format ?? "12h";
   const localDate = getLocalISODate(new Date(), timezone);
 
-  const [goalResult, favoriteFoodsResult, fallbackFoodsResult, logsResult, streakResult] =
-    await Promise.all([
-    supabase
-      .from("daily_goals")
-      .select("calories_target, protein_target, carbohydrates_target, fat_target")
-      .eq("user_id", user.id)
-      .lte("effective_date", localDate)
-      .order("effective_date", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
-    supabase
-      .from("foods")
-      .select(todayFoodColumns)
-      .eq("user_id", user.id)
-      .is("deleted_at", null)
-      .eq("is_favorite", true)
-      .order("created_at", { ascending: false })
-      .limit(quickFoodLimit),
-    supabase
-      .from("foods")
-      .select(todayFoodColumns, { count: "exact" })
-      .eq("user_id", user.id)
-      .is("deleted_at", null)
-      .order("created_at", { ascending: false })
-      .limit(quickFoodLimit),
-    supabase
-      .from("food_logs")
-      .select(todayLogColumns)
-      .eq("user_id", user.id)
-      .eq("local_log_date", localDate)
-      .order("logged_at", { ascending: false }),
-    supabase
-      .rpc("get_today_log_day_stats", {
-        p_today: localDate,
-      })
-      .single(),
-    ]);
-
-  const goal = goalResult.data as GoalRow | null;
+  const dashboardResult = await supabase
+    .rpc("get_today_dashboard", {
+      p_quick_limit: quickFoodLimit,
+      p_today: localDate,
+    })
+    .single();
+  const dashboard = mapTodayDashboardRpcRow(dashboardResult.data);
+  const goal = dashboard?.goal ?? null;
   const goals = resolveDailyNutritionTargetsFromGoal(goal);
 
-  const logs = (logsResult.data ?? []) as FoodLogRow[];
-  const initialFoodRows = dedupeFoods([
-    ...((favoriteFoodsResult.data ?? []) as TodayFoodRow[]),
-    ...((fallbackFoodsResult.data ?? []) as TodayFoodRow[]),
-  ]).slice(0, quickFoodLimit);
-  const loggedFoodRows = await getMissingLoggedFoodRows(
-    supabase,
-    user.id,
-    logs,
-    initialFoodRows,
-  );
-  const foods = dedupeFoods([...initialFoodRows, ...loggedFoodRows]).slice(0, quickFoodLimit);
+  const logs = dashboard?.logs ?? [];
+  const foods = dedupeFoods(dashboard?.foods ?? []).slice(0, quickFoodLimit);
   const imageUrls = await createSignedImageUrlMap(supabase, [
-    ...foods.map((food) => food.image_path),
-    ...logs.map((log) => log.image_path_snapshot),
+    ...foods.map(getFoodDisplayImagePath),
+    ...logs.map(getFoodLogDisplayImagePath),
   ]);
 
   const foodOptions: TodayFoodOption[] = foods.map((food) => ({
     id: food.id,
     name: food.name,
-    imageUrl: food.image_path ? imageUrls.get(food.image_path) ?? null : null,
+    imageUrl: getSignedFoodImageUrl(food, imageUrls),
     is_favorite: food.is_favorite,
     calories_per_100g: food.calories_per_100g,
     protein_per_100g: food.protein_per_100g,
@@ -168,9 +137,7 @@ export async function getTodayDashboardData(): Promise<TodayDashboardData> {
       fat: consumed.fat,
       loggedAt: log.logged_at,
       time: formatTime(new Date(log.logged_at), timezone, timeFormat),
-      imageUrl: log.image_path_snapshot
-        ? imageUrls.get(log.image_path_snapshot) ?? null
-        : null,
+      imageUrl: getSignedFoodLogImageUrl(log, imageUrls),
     };
   });
 
@@ -190,22 +157,18 @@ export async function getTodayDashboardData(): Promise<TodayDashboardData> {
     goals,
     totals,
     progress: progressFromTotals(totals, goals),
-    foodCount: fallbackFoodsResult.count ?? foods.length,
+    foodCount: foods.length + (dashboard?.has_more_foods ? 1 : 0),
     foods: foodOptions,
     quickFoods: getQuickFoods(foodOptions, mappedLogs),
     logs: mappedLogs,
     streak: buildLogDayStatsFromAggregate(
-      mapTodayLogDayStats(streakResult.data as TodayLogDayStatsRow | null),
+      mapTodayLogDayStats(dashboard),
       localDate,
     ),
     error:
       [
         profileError,
-        goalResult.error,
-        favoriteFoodsResult.error,
-        fallbackFoodsResult.error,
-        logsResult.error,
-        streakResult.error,
+        dashboardResult.error,
       ].some(isRealSupabaseRequestError)
         ? todayDataLoadError
         : null,
@@ -234,38 +197,6 @@ function buildEmptyDashboardData(): TodayDashboardData {
   };
 }
 
-async function getMissingLoggedFoodRows(
-  supabase: Awaited<ReturnType<typeof getServerAuthContext>>["supabase"],
-  userId: string,
-  logs: FoodLogRow[],
-  existingFoods: TodayFoodRow[],
-) {
-  const existingFoodIds = new Set(existingFoods.map((food) => food.id));
-  const missingFoodIds = Array.from(
-    new Set(
-      logs
-        .map((log) => log.food_id)
-        .filter(
-          (foodId): foodId is string =>
-            typeof foodId === "string" && !existingFoodIds.has(foodId),
-        ),
-    ),
-  ).slice(0, quickFoodLimit);
-
-  if (missingFoodIds.length === 0) {
-    return [] as TodayFoodRow[];
-  }
-
-  const { data } = await supabase
-    .from("foods")
-    .select(todayFoodColumns)
-    .eq("user_id", userId)
-    .is("deleted_at", null)
-    .in("id", missingFoodIds);
-
-  return (data ?? []) as TodayFoodRow[];
-}
-
 function dedupeFoods(foods: TodayFoodRow[]) {
   const uniqueFoods = new Map<string, TodayFoodRow>();
 
@@ -276,7 +207,7 @@ function dedupeFoods(foods: TodayFoodRow[]) {
   return Array.from(uniqueFoods.values());
 }
 
-function mapTodayLogDayStats(row: TodayLogDayStatsRow | null) {
+function mapTodayLogDayStats(row: TodayLogDayStatsRow | null | undefined) {
   if (!row) {
     return null;
   }
@@ -287,6 +218,47 @@ function mapTodayLogDayStats(row: TodayLogDayStatsRow | null) {
     longestStreak: row.longest_streak ?? 0,
     recentActiveDates: row.recent_active_dates ?? [],
   };
+}
+
+function mapTodayDashboardRpcRow(row: unknown): TodayDashboardRpcRow | null {
+  if (!row || typeof row !== "object") {
+    return null;
+  }
+
+  const value = row as Partial<TodayDashboardRpcRow>;
+
+  return {
+    active_days: value.active_days ?? 0,
+    current_streak: value.current_streak ?? 0,
+    foods: Array.isArray(value.foods) ? (value.foods as TodayFoodRow[]) : [],
+    goal: isGoalRow(value.goal) ? value.goal : null,
+    has_more_foods: Boolean(value.has_more_foods),
+    logs: Array.isArray(value.logs) ? (value.logs as FoodLogRow[]) : [],
+    longest_streak: value.longest_streak ?? 0,
+    recent_active_dates: Array.isArray(value.recent_active_dates)
+      ? value.recent_active_dates.filter((date): date is string => typeof date === "string")
+      : [],
+  };
+}
+
+function isGoalRow(value: unknown): value is GoalRow {
+  return Boolean(value && typeof value === "object");
+}
+
+function getFoodLogDisplayImagePath(log: FoodLogRow) {
+  return log.thumbnail_path_snapshot ?? log.image_path_snapshot ?? null;
+}
+
+function getSignedFoodImageUrl(food: TodayFoodRow, imageUrls: Map<string, string>) {
+  const imagePath = getFoodDisplayImagePath(food);
+
+  return imagePath ? imageUrls.get(imagePath) ?? null : null;
+}
+
+function getSignedFoodLogImageUrl(log: FoodLogRow, imageUrls: Map<string, string>) {
+  const imagePath = getFoodLogDisplayImagePath(log);
+
+  return imagePath ? imageUrls.get(imagePath) ?? null : null;
 }
 
 function getQuickFoods(foods: TodayFoodOption[], logs: TodayFoodLogItem[]) {

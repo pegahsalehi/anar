@@ -4,6 +4,7 @@ import type { Database } from "@/types/database";
 
 export const foodImagesBucket = "food-images";
 export const maxFoodImageSizeBytes = 1024 * 1024;
+export const maxFoodThumbnailSizeBytes = 256 * 1024;
 export const allowedFoodImageTypes = ["image/jpeg", "image/png", "image/webp"] as const;
 
 export type FoodImageFile = Blob & {
@@ -42,6 +43,26 @@ export function validateFoodImage(file: FoodImageFile | null): FoodImageValidati
 export function buildFoodImagePath(userId: string, mimeType: string) {
   const extension = extensionByType[mimeType as (typeof allowedFoodImageTypes)[number]] ?? "webp";
   return `${userId}/${crypto.randomUUID()}.${extension}`;
+}
+
+export function buildFoodThumbnailPath(imagePath: string, mimeType: string) {
+  const extension = extensionByType[mimeType as (typeof allowedFoodImageTypes)[number]] ?? "webp";
+  const separatorIndex = imagePath.lastIndexOf("/");
+  const directory = separatorIndex >= 0 ? imagePath.slice(0, separatorIndex) : "";
+  const filename = separatorIndex >= 0 ? imagePath.slice(separatorIndex + 1) : imagePath;
+  const basename = filename.replace(/\.[^.]+$/, "") || crypto.randomUUID();
+
+  return directory ? `${directory}/thumbs/${basename}.${extension}` : `thumbs/${basename}.${extension}`;
+}
+
+export function getFoodDisplayImagePath({
+  image_path,
+  thumbnail_path,
+}: {
+  image_path: string | null | undefined;
+  thumbnail_path?: string | null | undefined;
+}) {
+  return thumbnail_path ?? image_path ?? null;
 }
 
 export async function createSignedImageUrlMap(
@@ -84,4 +105,23 @@ export async function removeFoodImage(
   }
 
   await supabase.storage.from(foodImagesBucket).remove([path]);
+}
+
+export async function removeFoodImageVariants(
+  supabase: SupabaseClient<Database>,
+  paths: Array<string | null | undefined>,
+) {
+  const removablePaths = Array.from(
+    new Set(
+      paths.filter(
+        (path): path is string => Boolean(path) && path !== DEFAULT_FOOD_IMAGE_SRC,
+      ),
+    ),
+  );
+
+  if (removablePaths.length === 0) {
+    return;
+  }
+
+  await supabase.storage.from(foodImagesBucket).remove(removablePaths);
 }

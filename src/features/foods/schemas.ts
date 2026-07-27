@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   allowedFoodImageTypes,
   maxFoodImageSizeBytes,
+  maxFoodThumbnailSizeBytes,
   type FoodImageFile,
 } from "@/lib/storage/food-images";
 import { parseFoodNumberInput } from "@/features/foods/validation";
@@ -47,6 +48,22 @@ export function validateOptionalFoodImage(value: FormDataEntryValue | null) {
 
   if (value.size > maxFoodImageSizeBytes) {
     return { ok: false as const, error: "Images must be 1 MB or smaller." };
+  }
+
+  return { ok: true as const, file: value };
+}
+
+export function validateOptionalFoodThumbnail(value: FormDataEntryValue | null) {
+  if (!value || typeof value === "string" || !isFoodImageFile(value) || value.size === 0) {
+    return { ok: true as const, file: null };
+  }
+
+  if (!allowedFoodImageTypes.includes(value.type as (typeof allowedFoodImageTypes)[number])) {
+    return { ok: false as const, error: "Thumbnail could not be prepared. Please choose another image." };
+  }
+
+  if (value.size > maxFoodThumbnailSizeBytes) {
+    return { ok: false as const, error: "Thumbnail is too large. Please choose another image." };
   }
 
   return { ok: true as const, file: value };
