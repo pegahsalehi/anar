@@ -45,8 +45,59 @@ describe("LogFoodDialog combobox", () => {
     await user.click(screen.getByRole("combobox", { name: "Search saved foods" }));
 
     await waitFor(() =>
-      expect(actions.getLogFoodOptionsAction).toHaveBeenCalledWith("Egg"),
+      expect(actions.getLogFoodOptionsAction).toHaveBeenCalledWith(""),
     );
+  });
+
+  it("shows the initial selected food as faded pristine text", () => {
+    renderDialog();
+
+    const search = screen.getByRole("combobox", { name: "Search saved foods" });
+
+    expect(search).toHaveValue("Egg");
+    expect(search).toHaveClass("text-muted-foreground", "font-normal");
+  });
+
+  it("clears the initial food name on first focus so typing starts a new query", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+
+    const search = screen.getByRole("combobox", { name: "Search saved foods" });
+    await user.click(search);
+
+    expect(search).toHaveValue("");
+
+    await user.type(search, "fried");
+
+    expect(search).toHaveValue("fried");
+    expect(search).toHaveClass("text-foreground", "font-medium");
+    expect(screen.getByRole("button", { name: "Log food" })).toBeDisabled();
+  });
+
+  it("restores the previous faded food when an untouched empty field blurs", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+
+    const search = screen.getByRole("combobox", { name: "Search saved foods" });
+    await user.click(search);
+    expect(search).toHaveValue("");
+
+    fireEvent.blur(search);
+
+    expect(search).toHaveValue("Egg");
+    expect(search).toHaveClass("text-muted-foreground", "font-normal");
+  });
+
+  it("does not submit the stale selected food after a new query is typed", async () => {
+    const user = userEvent.setup();
+    const { container } = renderDialog();
+
+    const search = screen.getByRole("combobox", { name: "Search saved foods" });
+    await user.click(search);
+    await user.type(search, "fried");
+
+    expect(container.querySelector<HTMLInputElement>('input[name="foodId"]')?.value).toBe("");
+    expect(screen.getByRole("button", { name: "Log food" })).toBeDisabled();
   });
 
   it("runs limited remote search and ranks exact and prefix matches first", async () => {
@@ -103,6 +154,39 @@ describe("LogFoodDialog combobox", () => {
       "src",
       "/signed/fried-egg.webp",
     );
+    expect(search).toHaveValue("Fried Egg");
+    expect(search).toHaveClass("text-foreground", "font-medium");
+  });
+
+  it("does not clear a user-selected food on later focus", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+
+    const search = screen.getByRole("combobox", { name: "Search saved foods" });
+    await user.click(search);
+    await user.type(search, "fried");
+    await waitFor(() =>
+      expect(actions.getLogFoodOptionsAction).toHaveBeenLastCalledWith("fried"),
+    );
+    await user.click(screen.getByRole("option", { name: "Fried Egg" }));
+
+    await user.click(screen.getByRole("textbox", { name: /Consumed grams/i }));
+    await user.click(search);
+
+    expect(search).toHaveValue("Fried Egg");
+  });
+
+  it("clears the pristine food when keyboard focus reaches the field", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+
+    await user.tab();
+    await user.tab();
+
+    const search = screen.getByRole("combobox", { name: "Search saved foods" });
+
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue("");
   });
 
   it("supports arrow navigation, Enter selection, and Escape closing the list without closing the dialog", async () => {
@@ -240,10 +324,96 @@ describe("LogFoodDialog combobox", () => {
     expect(container.querySelector<HTMLInputElement>('input[name="foodId"]')?.value).toBe(
       foodOptions()[1].id,
     );
+    expect(container.querySelector<HTMLInputElement>('input[name="grams"]')?.value).toBe("120");
 
     fireEvent.submit(container.querySelector("form") as HTMLFormElement);
     await waitFor(() => expect(actions.addFoodLogAction).toHaveBeenCalled());
   });
+
+  it("shows the initial 100 grams as a faded effective default", () => {
+    const { container } = renderDialog();
+
+    const gramsInput = screen.getByRole("textbox", { name: /Consumed grams/i });
+
+    expect(gramsInput).toHaveValue("100");
+    expect(gramsInput).toHaveClass("text-muted-foreground", "font-normal");
+    expect(container.querySelector<HTMLInputElement>('input[name="grams"]')?.value).toBe("100");
+  });
+
+  it("clears pristine grams on first focus and types a replacement without appending", async () => {
+    const user = userEvent.setup();
+    const { container } = renderDialog();
+    const gramsInput = screen.getByRole("textbox", { name: /Consumed grams/i });
+
+    await user.click(gramsInput);
+    expect(gramsInput).toHaveValue("");
+
+    await user.type(gramsInput, "75");
+
+    expect(gramsInput).toHaveValue("75");
+    expect(gramsInput).toHaveClass("text-foreground", "font-medium");
+    expect(container.querySelector<HTMLInputElement>('input[name="grams"]')?.value).toBe("75");
+  });
+
+  it("restores the faded 100 grams when pristine-cleared grams blur empty", async () => {
+    const user = userEvent.setup();
+    const { container } = renderDialog();
+    const gramsInput = screen.getByRole("textbox", { name: /Consumed grams/i });
+
+    await user.click(gramsInput);
+    expect(gramsInput).toHaveValue("");
+
+    fireEvent.blur(gramsInput);
+
+    expect(gramsInput).toHaveValue("100");
+    expect(gramsInput).toHaveClass("text-muted-foreground", "font-normal");
+    expect(container.querySelector<HTMLInputElement>('input[name="grams"]')?.value).toBe("100");
+  });
+
+  it("submits 100 grams when the untouched default is focused, cleared, and left empty", async () => {
+    const user = userEvent.setup();
+    const { container } = renderDialog();
+    const gramsInput = screen.getByRole("textbox", { name: /Consumed grams/i });
+
+    await user.click(gramsInput);
+    expect(gramsInput).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Log food" })).toBeEnabled();
+
+    fireEvent.submit(container.querySelector("form") as HTMLFormElement);
+
+    await waitFor(() => expect(actions.addFoodLogAction).toHaveBeenCalled());
+    const submittedFormData = actions.addFoodLogAction.mock.calls.at(-1)?.[1] as FormData;
+    expect(submittedFormData.get("grams")).toBe("100");
+  });
+
+  it("keeps user-entered grams on later focus and still supports decimal values", async () => {
+    const user = userEvent.setup();
+    const { container } = renderDialog();
+    const gramsInput = screen.getByRole("textbox", { name: /Consumed grams/i });
+
+    await user.click(gramsInput);
+    await user.type(gramsInput, "75.5");
+    await user.click(screen.getByRole("combobox", { name: "Search saved foods" }));
+    await user.click(gramsInput);
+
+    expect(gramsInput).toHaveValue("75.5");
+    expect(container.querySelector<HTMLInputElement>('input[name="grams"]')?.value).toBe("75.5");
+    expect(screen.getByRole("button", { name: "Log food" })).toBeEnabled();
+  });
+
+  it.each(["0", "-5", "10001"])(
+    "keeps existing invalid gram validation behavior for %s",
+    async (grams) => {
+      const user = userEvent.setup();
+      renderDialog();
+      const gramsInput = screen.getByRole("textbox", { name: /Consumed grams/i });
+
+      await user.click(gramsInput);
+      await user.type(gramsInput, grams);
+
+      expect(screen.getByRole("button", { name: "Log food" })).toBeDisabled();
+    },
+  );
 });
 
 function renderDialog({

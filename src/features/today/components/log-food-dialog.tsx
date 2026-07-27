@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import {
+  type FocusEvent,
   type KeyboardEvent,
   type FormEvent,
   useActionState,
@@ -28,6 +29,7 @@ import { formatCalories, formatDecimal } from "@/lib/format";
 const FOOD_RESULT_LIMIT = 20;
 const LOAD_FOODS_ERROR_MESSAGE = "Saved foods could not be loaded. Please try again.";
 const SEARCH_DEBOUNCE_MS = 250;
+const defaultGramsInput = "100";
 
 type LogFoodDialogProps = {
   initialFoods: TodayFoodOption[];
@@ -35,6 +37,8 @@ type LogFoodDialogProps = {
   onOpenChange: (open: boolean) => void;
   selectedFoodId: string | null;
 };
+type FoodInputState = "pristine" | "cleared" | "edited" | "selected";
+type GramsInputState = "pristine" | "cleared" | "edited";
 
 export function LogFoodDialog({
   initialFoods,
@@ -48,7 +52,9 @@ export function LogFoodDialog({
   const [foods, setFoods] = useState(initialFoods);
   const [foodId, setFoodId] = useState("");
   const [searchText, setSearchText] = useState("");
-  const [gramsInput, setGramsInput] = useState("100");
+  const [foodInputState, setFoodInputState] = useState<FoodInputState>("pristine");
+  const [gramsInput, setGramsInput] = useState(defaultGramsInput);
+  const [gramsInputState, setGramsInputState] = useState<GramsInputState>("pristine");
   const [isLoadingFoods, setIsLoadingFoods] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isComboboxOpen, setIsComboboxOpen] = useState(false);
@@ -109,7 +115,9 @@ export function LogFoodDialog({
 
       setFoodId(selectedFood?.id ?? selectedFoodId ?? "");
       setSearchText(selectedFood?.name ?? "");
-      setGramsInput("100");
+      setFoodInputState("pristine");
+      setGramsInput(defaultGramsInput);
+      setGramsInputState("pristine");
       setIsComboboxOpen(false);
       setActiveIndex(0);
       setFoods(initialFoods);
@@ -132,6 +140,7 @@ export function LogFoodDialog({
       setFoodId(selectedFood.id);
       if (!searchText) {
         setSearchText(selectedFood.name);
+        setFoodInputState("pristine");
       }
     }
   }, [foodId, foods, isOpen, searchText, selectedFoodId]);
@@ -150,9 +159,14 @@ export function LogFoodDialog({
   const normalizedSearchText = normalizeFoodSearch(searchText);
   const selectedFoodMatchesInput =
     Boolean(selectedFood) &&
+    foodInputState !== "edited" &&
     normalizedSearchText.length > 0 &&
     normalizedSearchText === normalizeFoodSearch(selectedFood?.name ?? "");
-  const gramsAreValid = isValidGramsInput(gramsInput);
+  const effectiveGramsInput =
+    gramsInputState === "cleared" && gramsInput.trim().length === 0
+      ? defaultGramsInput
+      : gramsInput;
+  const gramsAreValid = isValidGramsInput(effectiveGramsInput);
   const canSubmit = selectedFoodMatchesInput && gramsAreValid && !isLoadingFoods;
   const rankedResults = useMemo(
     () => getRankedFoodResults(foods, searchText),
@@ -194,8 +208,52 @@ export function LogFoodDialog({
   function selectFood(food: TodayFoodOption) {
     setFoodId(food.id);
     setSearchText(food.name);
+    setFoodInputState("selected");
     setIsComboboxOpen(false);
     setActiveIndex(0);
+  }
+
+  function handleSearchFocus() {
+    if (foodInputState === "pristine" && selectedFood) {
+      setSearchText("");
+      setFoodInputState("cleared");
+      setActiveIndex(0);
+    }
+
+    setIsComboboxOpen(true);
+  }
+
+  function handleSearchBlur(event: FocusEvent<HTMLInputElement>) {
+    const nextFocusedElement = event.relatedTarget;
+    if (
+      nextFocusedElement instanceof Node &&
+      event.currentTarget.parentElement?.contains(nextFocusedElement)
+    ) {
+      return;
+    }
+
+    if (searchText.trim().length === 0 && selectedFood) {
+      setSearchText(selectedFood.name);
+      setFoodInputState("pristine");
+    }
+
+    setIsComboboxOpen(false);
+  }
+
+  function handleGramsFocus() {
+    if (gramsInputState !== "pristine") {
+      return;
+    }
+
+    setGramsInput("");
+    setGramsInputState("cleared");
+  }
+
+  function handleGramsBlur() {
+    if (gramsInputState === "cleared" && gramsInput.trim().length === 0) {
+      setGramsInput(defaultGramsInput);
+      setGramsInputState("pristine");
+    }
   }
 
   function handleSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -328,15 +386,22 @@ export function LogFoodDialog({
                   aria-expanded={isComboboxOpen}
                   aria-invalid={Boolean(state.fieldErrors.foodId)}
                   aria-label="Search saved foods"
-                  className="min-h-12 w-full rounded-md border border-[#DDE4E0] bg-[#F7F8F6] px-3 outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-4 focus:ring-primary/15"
+                  className={[
+                    "min-h-12 w-full rounded-md border border-[#DDE4E0] bg-[#F7F8F6] px-3 outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-4 focus:ring-primary/15",
+                    foodInputState === "pristine"
+                      ? "font-normal text-muted-foreground"
+                      : "font-medium text-foreground",
+                  ].join(" ")}
                   disabled={isLoadingFoods && foods.length === 0}
                   id={comboboxId}
                   onChange={(event) => {
                     setSearchText(event.currentTarget.value);
+                    setFoodInputState("edited");
                     setIsComboboxOpen(true);
                     setActiveIndex(0);
                   }}
-                  onFocus={() => setIsComboboxOpen(true)}
+                  onBlur={handleSearchBlur}
+                  onFocus={handleSearchFocus}
                   onKeyDown={handleSearchKeyDown}
                   placeholder="Search saved foods..."
                   role="combobox"
@@ -438,12 +503,22 @@ export function LogFoodDialog({
             <label className="grid gap-2">
               <span className="text-sm font-semibold text-foreground">Consumed grams</span>
               <span className="flex min-h-12 items-center rounded-md border border-[#DDE4E0] bg-[#F7F8F6] px-3 transition focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/15">
+                <input name="grams" type="hidden" value={effectiveGramsInput} />
                 <input
                   aria-invalid={Boolean(state.fieldErrors.grams)}
-                  className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+                  className={[
+                    "min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground",
+                    gramsInputState === "pristine"
+                      ? "font-normal text-muted-foreground"
+                      : "font-medium text-foreground",
+                  ].join(" ")}
                   inputMode="decimal"
-                  name="grams"
-                  onChange={(event) => setGramsInput(event.currentTarget.value)}
+                  onBlur={handleGramsBlur}
+                  onChange={(event) => {
+                    setGramsInput(event.currentTarget.value);
+                    setGramsInputState("edited");
+                  }}
+                  onFocus={handleGramsFocus}
                   placeholder="100"
                   type="text"
                   value={gramsInput}
