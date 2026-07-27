@@ -67,7 +67,7 @@ export function HistoryPageContent({
           selectedDate={selectedDate}
           weekStartsOn={weeklyProgress.weekStartsOn}
         />
-        <WeeklyProgressChart data={weeklyProgress} onDateSelect={openDayDetails} />
+        <WeeklyProgressChart data={weeklyProgress} />
       </div>
       {details.status !== "idle" ? (
         <HistoryDayDetailsDialog

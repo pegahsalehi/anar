@@ -63,6 +63,37 @@ test.describe("mobile History overflow regression", () => {
       await expectNoHorizontalOverflow(page);
     });
   }
+
+  test("shows chart nutrition details without opening Logged Foods on mobile", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setContent(historyFixture());
+
+    await page.getByRole("button", { name: /^Fri, 2026-07-24\./ }).click();
+
+    const details = page.getByTestId("weekly-progress-mobile-details");
+    await expect(details).toBeVisible();
+    await expect(details).toContainText("Friday, July 24, 2026");
+    await expect(details).toContainText(/Consumed:\s*1,589 cal/);
+    await expect(details).toContainText(/Target:\s*1,600 cal/);
+    await expect(details).toContainText(/Status:\s*Below target/);
+    await expect(details).toContainText(/Complete:\s*99%/);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    await page.getByRole("button", { name: /^Sat, 2026-07-25\./ }).click();
+    await expect(details).toContainText("Saturday, July 25, 2026");
+    await expect(details).toContainText(/Consumed:\s*2,000 cal/);
+
+    await page.getByRole("tab", { name: "Protein" }).click();
+    await expect(details).toContainText(/Consumed:\s*120 g/);
+    await expect(details).toContainText(/Target:\s*110 g/);
+
+    await page.getByRole("button", { name: "Close chart details" }).click();
+    await expect(details).toHaveCount(0);
+
+    await page.getByRole("button", { name: "July 21, 2026, 2 logged foods. View details." }).click();
+    await expect(page.getByRole("dialog", { name: "July 21, 2026" })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+  });
 });
 
 async function expectNoHorizontalOverflow(page: import("@playwright/test").Page) {
@@ -127,9 +158,10 @@ function historyFixture() {
                   </div>
                 </div>
                 <div aria-label="Select nutrition metric" class="mt-5 grid min-w-0 grid-cols-2 gap-2 rounded-md border border-soft-border bg-surface-soft p-1 sm:grid-cols-4" role="tablist">
-                  ${["Calories", "Protein", "Carbs", "Fat"].map((metric) => `<button aria-controls="${metric.toLowerCase()}-panel" aria-selected="${metric === "Calories"}" class="min-h-10 rounded-sm px-3 text-sm font-semibold" role="tab" type="button" onclick="document.querySelector('[role=tabpanel]').setAttribute('aria-label', '${metric} weekly progress chart')">${metric}</button>`).join("")}
+                  ${["Calories", "Protein", "Carbs", "Fat"].map((metric) => `<button aria-controls="${metric.toLowerCase()}-panel" aria-selected="${metric === "Calories"}" class="min-h-10 rounded-sm px-3 text-sm font-semibold" data-metric-tab="${metric.toLowerCase()}" role="tab" type="button">${metric}</button>`).join("")}
                 </div>
                 <div aria-label="Calories weekly progress chart" class="mt-6 min-w-0" role="tabpanel">
+                  <div id="mobile-chart-details-slot"></div>
                   <div class="grid min-w-0 grid-cols-7 gap-1.5 sm:gap-3">${chartButtons}</div>
                 </div>
               </section>
@@ -138,7 +170,66 @@ function historyFixture() {
           </div>
         </main>
         <script>
+          let selectedChartButton = null;
+          let selectedMetric = "calories";
+
+          const metricLabels = {
+            calories: "Calories",
+            protein: "Protein",
+            carbs: "Carbs",
+            fat: "Fat"
+          };
+
+          const metricFields = {
+            calories: ["data-calories-consumed", "data-calories-target", "data-calories-status", "data-calories-complete"],
+            protein: ["data-protein-consumed", "data-protein-target", "data-protein-status", "data-protein-complete"],
+            carbs: ["data-carbs-consumed", "data-carbs-target", "data-carbs-status", "data-carbs-complete"],
+            fat: ["data-fat-consumed", "data-fat-target", "data-fat-status", "data-fat-complete"]
+          };
+
+          function renderChartDetails(button) {
+            const slot = document.querySelector("#mobile-chart-details-slot");
+            if (!slot) return;
+            if (!button) {
+              slot.innerHTML = "";
+              return;
+            }
+            const [consumedKey, targetKey, statusKey, completeKey] = metricFields[selectedMetric];
+            slot.innerHTML = '<div aria-label="Selected chart day details" aria-live="polite" class="mb-4 min-w-0 rounded-md border border-border bg-surface-soft p-3 text-sm text-foreground sm:hidden" data-testid="weekly-progress-mobile-details" role="region"><div class="flex min-w-0 items-start justify-between gap-3"><dl class="min-w-0 space-y-1"><div><dt class="sr-only">Date</dt><dd class="font-semibold">' + button.dataset.formattedDate + '</dd></div><div class="flex min-w-0 flex-wrap gap-x-1"><dt class="font-medium text-muted-foreground">Consumed:</dt><dd>' + button.getAttribute(consumedKey) + '</dd></div><div class="flex min-w-0 flex-wrap gap-x-1"><dt class="font-medium text-muted-foreground">Target:</dt><dd>' + button.getAttribute(targetKey) + '</dd></div><div class="flex min-w-0 flex-wrap gap-x-1"><dt class="font-medium text-muted-foreground">Status:</dt><dd>' + button.getAttribute(statusKey) + '</dd></div><div class="flex min-w-0 flex-wrap gap-x-1"><dt class="font-medium text-muted-foreground">Complete:</dt><dd>' + button.getAttribute(completeKey) + '</dd></div></dl><button aria-label="Close chart details" class="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm text-muted-foreground" type="button">Close</button></div></div>';
+          }
+
           document.addEventListener("click", (event) => {
+            const tab = event.target.closest("[data-metric-tab]");
+            if (tab) {
+              selectedMetric = tab.getAttribute("data-metric-tab");
+              document.querySelector("[role=tabpanel]").setAttribute("aria-label", metricLabels[selectedMetric] + " weekly progress chart");
+              renderChartDetails(selectedChartButton);
+              return;
+            }
+
+            if (event.target.closest("[aria-label='Close chart details']")) {
+              selectedChartButton?.setAttribute("aria-expanded", "false");
+              selectedChartButton = null;
+              renderChartDetails(null);
+              return;
+            }
+
+            const chartButton = event.target.closest("[data-chart-button]");
+            if (chartButton) {
+              if (selectedChartButton === chartButton) {
+                chartButton.setAttribute("aria-expanded", "false");
+                selectedChartButton = null;
+                renderChartDetails(null);
+                return;
+              }
+
+              selectedChartButton?.setAttribute("aria-expanded", "false");
+              selectedChartButton = chartButton;
+              selectedChartButton.setAttribute("aria-expanded", "true");
+              renderChartDetails(chartButton);
+              return;
+            }
+
             const target = event.target.closest("[data-open-dialog]");
             if (!target) return;
             document.body.insertAdjacentHTML("beforeend", '<div aria-labelledby="history-day-details-title" aria-modal="true" class="fixed inset-0 z-50 flex items-center justify-center bg-foreground/25 px-[max(0.75rem,env(safe-area-inset-left))] py-[max(0.75rem,env(safe-area-inset-top))]" role="dialog"><div class="max-h-[min(28rem,calc(100svh-1.5rem))] w-full max-w-[20rem] overflow-hidden rounded-md border border-border bg-card shadow-soft"><h2 class="px-4 py-3 text-lg font-semibold" id="history-day-details-title">July 21, 2026</h2><div class="px-4 py-2 text-sm">Feta cheese Coop <span>23 g</span></div></div></div>');
@@ -169,12 +260,28 @@ function calendarCell(day: number) {
 
 function chartButton(label: string, index: number) {
   const edgeClass = index === 0 ? "left-0" : index === 6 ? "right-0" : "left-1/2 -translate-x-1/2";
+  const date = `2026-07-${20 + index}`;
+  const formattedDate = [
+    "Monday, July 20, 2026",
+    "Tuesday, July 21, 2026",
+    "Wednesday, July 22, 2026",
+    "Thursday, July 23, 2026",
+    "Friday, July 24, 2026",
+    "Saturday, July 25, 2026",
+    "Sunday, July 26, 2026",
+  ][index];
+  const caloriesConsumed = index === 4 ? "1,589 cal" : index === 5 ? "2,000 cal" : "100 cal";
+  const caloriesTarget = index === 4 || index === 5 ? "1,600 cal" : "200 cal";
+  const caloriesStatus = index === 5 ? "Above target" : "Below target";
+  const caloriesComplete = index === 4 ? "99%" : index === 5 ? "125%" : "50%";
+  const proteinConsumed = index === 5 ? "120 g" : "67 g";
+  const proteinTarget = "110 g";
+  const proteinStatus = index === 5 ? "Above target" : "Below target";
+  const proteinComplete = index === 5 ? "109%" : "61%";
 
-  return `<button aria-label="${label}, 2026-07-${20 + index}. 2026-07-${20 + index}: consumed 100 cal, target 200 cal, below target, 50% complete. Below target" class="group relative flex min-w-0 flex-col items-center gap-2 rounded-sm p-1.5 outline-none transition" title="2026-07-${20 + index}: consumed 100 cal, target 200 cal" type="button">
+  return `<button aria-expanded="false" aria-label="${label}, ${date}. ${date}: consumed ${caloriesConsumed}, target ${caloriesTarget}, ${caloriesStatus.toLowerCase()}, ${caloriesComplete} complete. ${caloriesStatus}" class="group relative flex min-w-0 flex-col items-center gap-2 rounded-sm p-1.5 outline-none transition" data-calories-complete="${caloriesComplete}" data-calories-consumed="${caloriesConsumed}" data-calories-status="${caloriesStatus}" data-calories-target="${caloriesTarget}" data-carbs-complete="0%" data-carbs-consumed="0 g" data-carbs-status="Below target" data-carbs-target="275 g" data-chart-button data-fat-complete="0%" data-fat-consumed="0 g" data-fat-status="Below target" data-fat-target="78 g" data-formatted-date="${formattedDate}" data-protein-complete="${proteinComplete}" data-protein-consumed="${proteinConsumed}" data-protein-status="${proteinStatus}" data-protein-target="${proteinTarget}" type="button">
     <span class="pointer-events-none absolute bottom-full z-20 mb-3 hidden w-48 rounded-sm border bg-card px-3 py-2 text-left text-xs leading-5 text-foreground opacity-0 shadow-soft transition sm:block group-hover:opacity-100 group-focus-visible:opacity-100 ${edgeClass}">Tooltip</span>
     <span class="relative flex h-44 w-full items-end rounded-sm border border-border bg-background p-1.5 sm:h-56"><span class="relative z-0 w-full rounded-t-sm transition-all" style="height:50%;background:#55DCA4"></span></span>
-    <span class="max-w-full truncate text-xs font-semibold text-foreground">100 cal</span>
-    <span class="max-w-full truncate rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-4 border border-soft-border bg-surface-muted text-muted-foreground">Below target</span>
     <span class="flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold sm:h-9 sm:w-9 bg-surface-muted text-muted-foreground">${label.slice(0, 1)}</span>
   </button>`;
 }

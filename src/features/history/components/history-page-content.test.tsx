@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HistoryPageContent } from "@/features/history/components/history-page-content";
 import type { WeeklyProgressData } from "@/features/history/types";
@@ -55,14 +56,17 @@ describe("HistoryPageContent", () => {
     expect(within(dialog).getByText("17 g")).toBeInTheDocument();
   });
 
-  it("opens the same day-details dialog from a weekly chart day", async () => {
+  it("shows chart details locally instead of opening logged foods from a weekly chart day", async () => {
     const user = userEvent.setup();
     renderHistory();
 
     await user.click(screen.getByRole("button", { name: /^Tue, 2026-07-21\./ }));
 
-    expect(await screen.findByRole("dialog", { name: "July 21, 2026" })).toBeInTheDocument();
-    expect(getHistoryDayDetailsActionMock).toHaveBeenCalledWith("2026-07-21");
+    const details = screen.getByTestId("weekly-progress-mobile-details");
+    expect(within(details).getByText("Tuesday, July 21, 2026")).toBeInTheDocument();
+    expect(within(details).getByText("200 cal")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(getHistoryDayDetailsActionMock).not.toHaveBeenCalled();
   });
 
   it("shows multiple historical snapshot entries without combining them", async () => {
@@ -108,9 +112,16 @@ describe("HistoryPageContent", () => {
       logs: [],
     });
     const user = userEvent.setup();
-    renderHistory();
+    renderHistory({
+      activeDateCounts: { "2026-07-21": 2, "2026-07-22": 1 },
+      activeDates: ["2026-07-21", "2026-07-22"],
+    });
 
-    await user.click(screen.getByRole("button", { name: /^Wed, 2026-07-22\./ }));
+    await user.click(
+      screen.getByRole("button", {
+        name: "July 22, 2026, 1 logged food. View details.",
+      }),
+    );
 
     expect(
       await screen.findByText("No foods were logged on this day."),
@@ -157,7 +168,11 @@ describe("HistoryPageContent", () => {
     await user.click(await screen.findByRole("button", { name: "Close day details" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /^Tue, 2026-07-21\./ }));
+    await user.click(
+      screen.getByRole("button", {
+        name: "July 21, 2026, 2 logged foods. View details.",
+      }),
+    );
     expect(await screen.findByRole("dialog", { name: "July 21, 2026" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -175,13 +190,15 @@ describe("HistoryPageContent", () => {
       "href",
       "/history?week=2026-07-27",
     );
-    expect(screen.getByRole("tabpanel", { name: "Calories weekly progress chart" }))
-      .toBeInTheDocument;
+    expect(
+      screen.getByRole("tabpanel", { name: "Calories weekly progress chart" }),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "Protein" }));
 
-    expect(screen.getByRole("tabpanel", { name: "Protein weekly progress chart" }))
-      .toBeInTheDocument;
+    expect(
+      screen.getByRole("tabpanel", { name: "Protein weekly progress chart" }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Tue, 2026-07-21\./ })).toHaveAccessibleName(
       expect.stringContaining("consumed 9 g"),
     );
@@ -214,10 +231,8 @@ describe("HistoryPageContent", () => {
     expect(tooltips[6]).toHaveClass("right-0");
 
     const firstChartButton = screen.getByRole("button", { name: /^Mon, 2026-07-20\./ });
-    expect(firstChartButton).toHaveAttribute(
-      "title",
-      expect.stringContaining("2026-07-20: consumed"),
-    );
+    expect(firstChartButton).toHaveAccessibleName(expect.stringContaining("consumed"));
+    expect(firstChartButton).not.toHaveAttribute("title");
   });
 
   it("shows responsive calendar hints and logged-day dots with accessible counts", () => {
@@ -269,11 +284,15 @@ describe("HistoryPageContent", () => {
   });
 });
 
-function renderHistory() {
+function renderHistory(
+  overrides: Partial<
+    Pick<ComponentProps<typeof HistoryPageContent>, "activeDateCounts" | "activeDates">
+  > = {},
+) {
   return render(
     <HistoryPageContent
-      activeDateCounts={{ "2026-07-21": 2 }}
-      activeDates={["2026-07-21"]}
+      activeDateCounts={overrides.activeDateCounts ?? { "2026-07-21": 2 }}
+      activeDates={overrides.activeDates ?? ["2026-07-21"]}
       selectedDate="2026-07-21"
       weeklyProgress={weeklyProgressData()}
     />,
