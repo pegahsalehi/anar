@@ -88,6 +88,7 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
   });
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const preparedPreviewUrlRef = useRef<string | null>(null);
+  const submitLockRef = useRef(false);
   const { register, resetField, watch } = useForm<RegisteredFoodFormValues>({
     defaultValues: {
       name: food?.name ?? "",
@@ -128,8 +129,11 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
   }, []);
 
   useEffect(() => {
-    setIsSubmitLocked(false);
-  }, [state]);
+    if (!isActionPending) {
+      submitLockRef.current = false;
+      setIsSubmitLocked(false);
+    }
+  }, [isActionPending, state]);
 
   const resetImageSelection = useCallback(() => {
     resetField("image");
@@ -232,6 +236,10 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
+    if (submitLockRef.current) {
+      return;
+    }
+
     const formData = new FormData(event.currentTarget);
     const nextErrors: FoodMutationState["fieldErrors"] = {};
 
@@ -267,6 +275,7 @@ export function FoodForm({ action, food, imageUrl, submitLabel }: FoodFormProps)
       formData.append("thumbnail", preparedImage.thumbnail);
     }
 
+    submitLockRef.current = true;
     setIsSubmitLocked(true);
     startTransition(() => {
       formAction(formData);

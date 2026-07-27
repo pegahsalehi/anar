@@ -3,6 +3,64 @@ import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 
 const mobileWidths = [320, 360, 375, 390, 412];
+const desktopWidths = [1024, 1280, 1440, 1920];
+
+test.describe("desktop History chart regression", () => {
+  test.skip(({ isMobile }) => isMobile);
+
+  for (const width of desktopWidths) {
+    test(`keeps chart tooltip interactions in bounds at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 1024 ? 768 : 900 });
+      await page.setContent(historyFixture());
+
+      await expectNoHorizontalOverflow(page);
+
+      const friday = page.getByRole("button", { name: /^Fri, 2026-07-24\./ });
+      const fridayTooltip = friday.getByTestId("weekly-progress-tooltip");
+
+      await expect(fridayTooltip).toContainText("Friday, July 24, 2026");
+      await expect(fridayTooltip).toContainText("Consumed:");
+      await expect(fridayTooltip).toContainText("1,589 cal");
+      await expect(fridayTooltip).toContainText("Target:");
+      await expect(fridayTooltip).toContainText("1,600 cal");
+      await expect(fridayTooltip).toContainText("Status:");
+      await expect(fridayTooltip).toContainText("Below target");
+      await expect(fridayTooltip).toContainText("Complete:");
+      await expect(fridayTooltip).toContainText("99%");
+
+      await friday.hover();
+      await expect(fridayTooltip).toHaveCSS("opacity", "1");
+      await expectTooltipWithinViewport(page, fridayTooltip);
+
+      await friday.focus();
+      await expect(fridayTooltip).toHaveCSS("opacity", "1");
+
+      for (const label of ["Mon", "Sun"]) {
+        const edgeButton = page.getByRole("button", {
+          name: new RegExp(`^${label}, 2026-07-`),
+        });
+        const edgeTooltip = edgeButton.getByTestId("weekly-progress-tooltip");
+
+        await edgeButton.hover();
+        await expect(edgeTooltip).toHaveCSS("opacity", "1");
+        await expectTooltipWithinViewport(page, edgeTooltip);
+      }
+
+      let requestCount = 0;
+      page.on("request", () => {
+        requestCount += 1;
+      });
+
+      await friday.click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect(requestCount).toBe(0);
+
+      await page.getByRole("button", { name: "July 21, 2026, 2 logged foods. View details." }).click();
+      await expect(page.getByRole("dialog", { name: "July 21, 2026" })).toBeVisible();
+      await expectNoHorizontalOverflow(page);
+    });
+  }
+});
 
 test.describe("mobile History overflow regression", () => {
   test.skip(({ isMobile }) => !isMobile);
@@ -109,6 +167,19 @@ async function expectNoHorizontalOverflow(page: import("@playwright/test").Page)
   );
   expect(dimensions.bodyScrollWidth).toBeLessThanOrEqual(dimensions.viewportWidth + 1);
   expect(dimensions.scrollX).toBe(0);
+}
+
+async function expectTooltipWithinViewport(
+  page: import("@playwright/test").Page,
+  tooltip: import("@playwright/test").Locator,
+) {
+  const [box, viewportWidth] = await Promise.all([
+    tooltip.boundingBox(),
+    page.evaluate(() => document.documentElement.clientWidth),
+  ]);
+
+  expect(box?.x ?? 0).toBeGreaterThanOrEqual(0);
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewportWidth + 1);
 }
 
 function historyFixture() {
@@ -280,7 +351,15 @@ function chartButton(label: string, index: number) {
   const proteinComplete = index === 5 ? "109%" : "61%";
 
   return `<button aria-expanded="false" aria-label="${label}, ${date}. ${date}: consumed ${caloriesConsumed}, target ${caloriesTarget}, ${caloriesStatus.toLowerCase()}, ${caloriesComplete} complete. ${caloriesStatus}" class="group relative flex min-w-0 flex-col items-center gap-2 rounded-sm p-1.5 outline-none transition" data-calories-complete="${caloriesComplete}" data-calories-consumed="${caloriesConsumed}" data-calories-status="${caloriesStatus}" data-calories-target="${caloriesTarget}" data-carbs-complete="0%" data-carbs-consumed="0 g" data-carbs-status="Below target" data-carbs-target="275 g" data-chart-button data-fat-complete="0%" data-fat-consumed="0 g" data-fat-status="Below target" data-fat-target="78 g" data-formatted-date="${formattedDate}" data-protein-complete="${proteinComplete}" data-protein-consumed="${proteinConsumed}" data-protein-status="${proteinStatus}" data-protein-target="${proteinTarget}" type="button">
-    <span class="pointer-events-none absolute bottom-full z-20 mb-3 hidden w-48 rounded-sm border bg-card px-3 py-2 text-left text-xs leading-5 text-foreground opacity-0 shadow-soft transition sm:block group-hover:opacity-100 group-focus-visible:opacity-100 ${edgeClass}">Tooltip</span>
+    <span class="pointer-events-none absolute bottom-full z-20 mb-3 hidden w-48 rounded-sm border bg-card px-3 py-2 text-left text-xs leading-5 text-foreground opacity-0 shadow-soft transition sm:block group-hover:opacity-100 group-focus-visible:opacity-100 ${edgeClass}" data-testid="weekly-progress-tooltip">
+      <dl class="min-w-0 space-y-1">
+        <div><dt class="sr-only">Date</dt><dd class="font-semibold">${formattedDate}</dd></div>
+        <div class="flex min-w-0 flex-wrap gap-x-1"><dt class="font-medium text-muted-foreground">Consumed:</dt><dd>${caloriesConsumed}</dd></div>
+        <div class="flex min-w-0 flex-wrap gap-x-1"><dt class="font-medium text-muted-foreground">Target:</dt><dd>${caloriesTarget}</dd></div>
+        <div class="flex min-w-0 flex-wrap gap-x-1"><dt class="font-medium text-muted-foreground">Status:</dt><dd>${caloriesStatus}</dd></div>
+        <div class="flex min-w-0 flex-wrap gap-x-1"><dt class="font-medium text-muted-foreground">Complete:</dt><dd>${caloriesComplete}</dd></div>
+      </dl>
+    </span>
     <span class="relative flex h-44 w-full items-end rounded-sm border border-border bg-background p-1.5 sm:h-56"><span class="relative z-0 w-full rounded-t-sm transition-all" style="height:50%;background:#55DCA4"></span></span>
     <span class="flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold sm:h-9 sm:w-9 bg-surface-muted text-muted-foreground">${label.slice(0, 1)}</span>
   </button>`;

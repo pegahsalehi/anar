@@ -2,11 +2,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 
-test.describe("mobile Food image upload regression", () => {
-  test.skip(({ isMobile }) => !isMobile);
-
-  test("prepares a large image without DataTransfer and submits once", async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
+test.describe("Food image upload regression", () => {
+  test("prepares a large image without DataTransfer and submits once", async ({ page, isMobile }) => {
+    await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1280, height: 720 });
     await page.setContent(foodFormFixture());
 
     await page.getByLabel("Food name").fill("Walnuts");
@@ -33,8 +31,8 @@ test.describe("mobile Food image upload regression", () => {
     expect(await page.evaluate(() => globalThis.DataTransfer)).toBeUndefined();
   });
 
-  test("uses the decode fallback path without overflowing mobile layout", async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
+  test("uses the decode fallback path without overflowing the layout", async ({ page, isMobile }) => {
+    await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1280, height: 720 });
     await page.setContent(foodFormFixture());
 
     await page.locator('input[type="file"]').setInputFiles({

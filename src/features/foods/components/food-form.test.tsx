@@ -361,7 +361,9 @@ describe("FoodForm image preview", () => {
     expect(await screen.findByText("Original image upload failed. Please try again.")).toBeInTheDocument();
     expect(screen.getByLabelText("Food name")).toHaveValue("Walnuts");
     expect(screen.getByAltText("Create food preview")).toHaveAttribute("src", "blob:food-preview");
-    expect(screen.getByRole("button", { name: "Save food" })).toBeEnabled();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Save food" })).toBeEnabled();
+    });
   });
 
   it("locks the save button immediately to prevent duplicate submissions", async () => {
