@@ -15,7 +15,7 @@ create index if not exists foods_user_active_created_id_idx
   where deleted_at is null;
 
 create index if not exists foods_active_name_trgm_idx
-  on public.foods using gin (lower(name) gin_trgm_ops)
+  on public.foods using gin (lower(name) extensions.gin_trgm_ops)
   where deleted_at is null;
 
 create index if not exists food_logs_user_local_log_date_logged_at_id_idx

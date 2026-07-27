@@ -110,6 +110,12 @@ const preserveCurrentStreakMigration = fs.readFileSync(
   ),
   "utf8",
 );
+const migrationsDir = path.join(process.cwd(), "supabase", "migrations");
+const allMigrationSql = fs
+  .readdirSync(migrationsDir)
+  .filter((file) => file.endsWith(".sql"))
+  .map((file) => fs.readFileSync(path.join(migrationsDir, file), "utf8"))
+  .join("\n");
 
 describe("Supabase migrations", () => {
   it("grant app-owned tables only to authenticated", () => {
@@ -342,6 +348,61 @@ describe("Supabase migrations", () => {
     );
     expect(mobilePerformanceMigration).toContain(
       "food_logs_user_local_log_date_logged_at_id_idx",
+    );
+  });
+
+  it("keeps pg_trgm in extensions and schema-qualifies trigram index operator classes", () => {
+    expect(mobilePerformanceMigration).toContain(
+      "create extension if not exists pg_trgm with schema extensions;",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "create index if not exists foods_active_name_trgm_idx\n  on public.foods using gin (lower(name) extensions.gin_trgm_ops)\n  where deleted_at is null;",
+    );
+    expect(mobilePerformanceMigration.replace(/extensions\.gin_trgm_ops/g, ""))
+      .not.toContain("gin_trgm_ops");
+    expect(allMigrationSql.replace(/extensions\.gin_trgm_ops/g, ""))
+      .not.toMatch(/\b(?:gin_trgm_ops|gist_trgm_ops)\b/);
+    expect(allMigrationSql).not.toMatch(
+      /\b(?:similarity|word_similarity|strict_word_similarity|show_trgm)\s*\(/i,
+    );
+    expect(mobilePerformanceMigration.match(/set search_path = public/g)).toHaveLength(4);
+    expect(mobilePerformanceMigration).toContain(
+      "create or replace function public.get_food_library_page(",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "create or replace function public.get_food_log_date_counts(",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "create or replace function public.search_log_food_options(",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "create or replace function public.get_today_dashboard(",
+    );
+    expect(mobilePerformanceMigration).toContain("where foods.user_id = auth.uid()");
+    expect(mobilePerformanceMigration).toContain("where food_logs.user_id = auth.uid()");
+    expect(mobilePerformanceMigration).toContain(
+      "revoke all on function public.get_food_library_page(text, boolean, timestamptz, uuid, integer) from public, anon;",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "grant execute on function public.get_food_library_page(text, boolean, timestamptz, uuid, integer) to authenticated;",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "revoke all on function public.get_food_log_date_counts(date, date) from public, anon;",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "grant execute on function public.get_food_log_date_counts(date, date) to authenticated;",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "revoke all on function public.search_log_food_options(text, integer) from public, anon;",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "grant execute on function public.search_log_food_options(text, integer) to authenticated;",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "revoke all on function public.get_today_dashboard(date, integer) from public, anon;",
+    );
+    expect(mobilePerformanceMigration).toContain(
+      "grant execute on function public.get_today_dashboard(date, integer) to authenticated;",
     );
   });
 
